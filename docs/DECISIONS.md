@@ -600,8 +600,11 @@ Numbered separately: these came from the parallel crypto stack.
      alert. One listed after a newer one is a rollback and is alerted. A Control Plane
      whose newest epoch trails the broker's is alerted once and sent what it lacks,
      with the descriptors those policies pin.
-222. §4.1 (split delivery). Reconcile-only admission is the next release. It covers a
-     broker the restored Control Plane does not know, and closing restored leases and
-     intents the broker no longer lists (`closed_by_reconcile`). Until then, such a
-     broker is refused and its accounts stay held. So do the accounts of a broker that
-     never returns; broker replacement (§4.1) handles them.
+222. §4.1 (no reconcile-only admission, owner decision 2026-11-28). Brokers exist only
+     through pairing, which needs a one-time secret, so the Control Plane admits only a
+     broker it holds a pairing record for. A broker paired after the capsule is refused
+     after a restore. Pair a new broker and admit it as a replacement; its accounts stay
+     held until then. A paired broker whose admitting pool manifest was signed after the
+     capsule is admitted once that signed manifest is submitted again. Closing restored
+     leases and intents the broker no longer lists (`closed_by_reconcile`) is the next
+     release.

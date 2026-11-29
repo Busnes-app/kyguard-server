@@ -262,7 +262,9 @@ as before, and start.
    broker then uploads the policies and receipt chains the capsule is missing, and the
    server takes them only if they verify. Each broker logs an alert that the Control Plane
    was behind, then `reconciled <account>`. A broker paired after the capsule was taken is
-   not admitted yet, and its accounts stay held.
+   refused, because the restored server has no pairing record for it; pair a new broker
+   and admit it as a replacement. If a broker's admitting pool manifest was signed after the
+   capsule, submit that signed manifest again and the broker reconnects.
 
 ## Step 5: decide what to trust
 

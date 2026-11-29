@@ -28,7 +28,7 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
   See [Backups and disaster recovery](docs/DISASTER-RECOVERY.md).
 - Upgrade brokers with the server: an older broker never reconciles, so after a
   restore its accounts stay held. A broker paired after the capsule was taken is
-  not admitted until the next release. See [Restoring](docs/RESTORE.md).
+  refused; pair a replacement. See [Restoring](docs/RESTORE.md).
 
 ## ce725260cac75dad271a448ac1de1133a14a739b
 
