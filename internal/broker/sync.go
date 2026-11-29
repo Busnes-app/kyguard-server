@@ -1,7 +1,9 @@
 package broker
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -22,20 +24,44 @@ func (m *Machine) alert(format string, args ...any) {
 
 // Sync takes the Control Plane's state for the pool and accepts only what verifies (§3.7):
 // manifests by the epoch rules, descriptors by the digest their policy pins, and chains that
-// extend the broker's own copy. Anything older or diverging is refused and alerted.
+// extend the broker's own copy. Anything older or diverging is refused and alerted. Where
+// the Control Plane is behind, as after a restore, the broker uploads its copy: manifests
+// before the account list, then each account's chains.
 func (m *Machine) Sync(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var accounts []pqcrypto.UUID
 	var req brokerproto.SyncRequest
+	listed := map[manifestKey]pqcrypto.Counter{} // the highest epoch the Control Plane holds
+	uploaded := false
 	for {
 		s, err := m.CP.Sync(ctx, req)
 		if err != nil {
 			return err
 		}
 		for _, raw := range s.Manifests {
+			if o, _, err := pqcrypto.DecodeManifest(raw); err == nil {
+				h := pqcrypto.HeaderOf(o)
+				k := manifestKey{h.Type, h.Scope.ID}
+				if h.Epoch < listed[k] {
+					// The Control Plane lists each scope's epochs in rising order; an older
+					// one after a newer one is a rollback.
+					m.alert("refused %s manifest from the Control Plane: %v", h.Type, pqcrypto.ErrRollback)
+					continue
+				}
+				listed[k] = h.Epoch
+				if rec := m.Trust.Lookup(h.Type, h.Scope.ID); rec != nil && h.Epoch < rec.Epoch {
+					continue // history the broker has moved past; uploadManifests sends what is missing
+				}
+			}
 			if err := m.acceptManifest(raw); err != nil {
 				return err
+			}
+		}
+		if len(s.Manifests) == 0 && !uploaded {
+			uploaded = true
+			if m.uploadManifests(ctx, listed) {
+				continue // read this page again: the uploads may place accounts in the pool
 			}
 		}
 		accounts = append(accounts, s.Accounts...)
@@ -59,13 +85,85 @@ func (m *Machine) Sync(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// syncOne pulls one account's state page by page until the Control Plane has no more.
+type manifestKey struct {
+	typ   string
+	scope pqcrypto.UUID
+}
+
+// uploadManifests sends, in acceptance order, every manifest the broker holds above the
+// epoch the Control Plane listed for it, with the descriptors its policies pin (§3.7). A
+// refusal is alerted, not returned, so account sync still runs. It reports whether it sent
+// anything.
+func (m *Machine) uploadManifests(ctx context.Context, listed map[manifestKey]pqcrypto.Counter) bool {
+	var batches []brokerproto.ManifestsRequest
+	var req brokerproto.ManifestsRequest
+	budget := brokerproto.SyncBudget
+	for _, rec := range m.Trust.Records() {
+		if rec.Epoch == 1 && (rec.Type == pqcrypto.TypeCustodianSet || rec.Type == pqcrypto.TypeRecoveryKey) {
+			continue // the bundle's own, which the Control Plane holds as the broker does
+		}
+		if e, ok := listed[manifestKey{rec.Type, rec.ScopeID}]; ok && e >= rec.Epoch {
+			continue
+		}
+		var desc []byte
+		if p, ok := rec.Manifest.(*pqcrypto.PolicyManifest); ok {
+			desc = m.J.Descriptor(p.TargetDescriptorDigest)
+		}
+		size := encodedLen(rec.Canonical) + encodedLen(desc)
+		if size > budget && len(req.Manifests) > 0 {
+			batches, req, budget = append(batches, req), brokerproto.ManifestsRequest{}, brokerproto.SyncBudget
+		}
+		budget -= size
+		req.Manifests = append(req.Manifests, rec.Canonical)
+		if desc != nil {
+			req.Descriptors = append(req.Descriptors, desc)
+		}
+	}
+	if len(req.Manifests) > 0 {
+		batches = append(batches, req)
+	}
+	for _, b := range batches {
+		if err := m.CP.Manifests(ctx, b); err != nil {
+			m.alert("the Control Plane refused manifests it is missing: %v", err)
+			return false
+		}
+	}
+	if len(batches) > 0 {
+		m.alert("the Control Plane is behind the broker's manifests (%v); uploaded what it lacks", pqcrypto.ErrRollback)
+	}
+	return len(batches) > 0
+}
+
+// encodedLen is the base64url size of b plus JSON framing.
+func encodedLen(b []byte) int { return (len(b)+2)/3*4 + 8 }
+
+// cpView is what one account's sync showed of the Control Plane's copy.
+type cpView struct {
+	held             bool                         // a restore holds the account until it is reconciled
+	behind           bool                         // some chain or the version counter is older than the broker's
+	current, highest pqcrypto.Counter             // its current envelope's version and its version counter
+	returned         map[pqcrypto.UUID]chainState // each envelope it sent
+}
+
+// chainState is how a Control Plane chain compares with the broker's copy.
+type chainState int
+
+const (
+	chainSame    chainState = iota + 1 // held as the broker holds it, or adopted
+	chainBehind                        // a strict prefix of the broker's copy
+	chainRefused                       // diverging or failing verification
+)
+
+// syncOne pulls one account's state page by page until the Control Plane has no more, then
+// reconciles the Control Plane if it is behind or holds the account.
 func (m *Machine) syncOne(ctx context.Context, id pqcrypto.UUID) error {
 	a, err := m.J.Account(id)
 	if err != nil {
 		return err
 	}
+	seen := a.HighestVersion
 	after, from := a.HighestCopied(), pqcrypto.Counter(0)
+	cp := &cpView{returned: map[pqcrypto.UUID]chainState{}}
 	for {
 		st, err := m.CP.SyncAccount(ctx, id, after, from)
 		if err != nil {
@@ -74,10 +172,17 @@ func (m *Machine) syncOne(ctx context.Context, id pqcrypto.UUID) error {
 		if st.AccountID != id {
 			return errors.New("broker: sync returned another account")
 		}
-		if err := m.syncAccount(ctx, *st); err != nil {
+		if from == 0 {
+			cp.held, cp.current, cp.highest = st.Reconcile, st.CurrentVersion, st.HighestVersion
+		}
+		managed, err := m.syncAccount(ctx, *st, cp)
+		if err != nil || !managed {
 			return err
 		}
 		if !st.More {
+			if cp.held || cp.behind || seen > cp.highest {
+				return m.reconcile(ctx, id, cp)
+			}
 			return nil
 		}
 		next := from
@@ -190,26 +295,38 @@ func (m *Machine) applyDeferred(a *Account) error {
 	return nil
 }
 
-func (m *Machine) syncAccount(ctx context.Context, st brokerproto.AccountState) error {
+// syncAccount takes one page of an account's state into the journal and records in cp how
+// the Control Plane's copy compares. It reports false for an account the broker does not
+// manage.
+func (m *Machine) syncAccount(ctx context.Context, st brokerproto.AccountState, cp *cpView) (bool, error) {
 	p, _ := m.Trust.Policy(st.AccountID)
 	if p == nil || p.AccountKind != pqcrypto.KindManaged {
-		return nil
+		return false, nil
 	}
 	if len(st.Descriptor) > 0 {
 		td, d, err := pqcrypto.DecodeTargetDescriptor(st.Descriptor)
 		if err != nil || d.Hex() != p.TargetDescriptorDigest || td.AccountID != st.AccountID || td.DeploymentID != m.Trust.DeploymentID() {
 			m.alert("refused a target descriptor for %s that its policy does not pin", st.AccountID)
 		} else if err := m.J.PutDescriptor(d.Hex(), st.Descriptor); err != nil {
-			return err
+			return true, err
 		}
 	}
 	a, err := m.J.Account(st.AccountID)
 	if err != nil {
-		return err
+		return true, err
 	}
 	changed := false
 	for _, c := range st.Chains {
+		id := envelopeIDOf(c.Envelope)
 		ok, err := m.adoptChain(a, c)
+		switch {
+		case errors.Is(err, errBehind):
+			cp.returned[id], cp.behind = chainBehind, true
+		case err != nil:
+			cp.returned[id] = chainRefused
+		default:
+			cp.returned[id] = chainSame
+		}
 		if err != nil {
 			m.alert("refused a receipt chain for %s: %v", st.AccountID, err)
 			continue
@@ -220,10 +337,14 @@ func (m *Machine) syncAccount(ctx context.Context, st brokerproto.AccountState) 
 		a.HighestVersion, changed = st.HighestVersion, true
 	}
 	if changed {
-		return m.J.Save(a)
+		return true, m.J.Save(a)
 	}
-	return nil
+	return true, nil
 }
+
+// errBehind is a Control Plane chain that is a strict prefix of the broker's copy: refused
+// and alerted like any older chain, then reconciled from the broker's copy.
+var errBehind = fmt.Errorf("%w: the Control Plane's copy is behind the broker's", pqcrypto.ErrChain)
 
 // adoptChain merges one Control Plane chain into the broker's copy: a new envelope is taken
 // whole once it verifies; a known one only if the Control Plane's receipts extend the
@@ -260,7 +381,10 @@ func (m *Machine) adoptChain(a *Account, c brokerproto.ChainState) (bool, error)
 			}
 		}
 		if err := pqcrypto.ChainExtends(lc.Heads, ch.Heads); err != nil {
-			return false, err // older than or diverging from the broker's copy
+			if pqcrypto.ChainExtends(ch.Heads, lc.Heads) == nil {
+				return false, errBehind
+			}
+			return false, err // diverging from the broker's copy
 		}
 		if len(ch.Heads) == len(lc.Heads) {
 			return false, nil
@@ -270,4 +394,53 @@ func (m *Machine) adoptChain(a *Account, c brokerproto.ChainState) (bool, error)
 	}
 	a.Chains = append(a.Chains, ChainCopy{Envelope: c.Envelope, Receipts: c.Receipts})
 	return true, nil
+}
+
+// reconcile uploads the broker's chains the Control Plane lacks or holds shorter: every
+// chain it returned behind the broker's copy, and every chain above its current version it
+// did not return. They go in version order within SyncBudget per request; the last request
+// carries the version high-water mark and health and lifts the hold (§3.7).
+func (m *Machine) reconcile(ctx context.Context, id pqcrypto.UUID, cp *cpView) error {
+	a, err := m.J.Account(id)
+	if err != nil {
+		return err
+	}
+	var chains []ChainCopy
+	for _, c := range a.Chains {
+		state := cp.returned[envelopeIDOf(c.Envelope)]
+		if state == chainBehind || (state == 0 && versionOf(c.Envelope) > cp.current) {
+			chains = append(chains, c)
+		}
+	}
+	slices.SortFunc(chains, func(x, y ChainCopy) int { return cmp.Compare(versionOf(x.Envelope), versionOf(y.Envelope)) })
+	req := brokerproto.ReconcileRequest{AccountID: id, Chains: []brokerproto.ChainState{}, HighestVersion: a.HighestVersion}
+	budget := brokerproto.SyncBudget
+	for _, c := range chains {
+		size := encodedLen(c.Envelope)
+		for _, r := range c.Receipts {
+			size += encodedLen(r)
+		}
+		if size > budget && len(req.Chains) > 0 {
+			if err := m.CP.Reconcile(ctx, req); err != nil {
+				return err
+			}
+			req.Chains, budget = []brokerproto.ChainState{}, brokerproto.SyncBudget
+		}
+		budget -= size
+		req.Chains = append(req.Chains, brokerproto.ChainState{Envelope: c.Envelope, Receipts: c.Receipts})
+	}
+	req.Done, req.Health, req.Reason = true, a.Health, a.HealthReason
+	if err := m.CP.Reconcile(ctx, req); err != nil {
+		return err
+	}
+	log.Printf("[BROKER] reconciled %s: uploaded %d chains the Control Plane lacked or held shorter", id, len(chains))
+	return nil
+}
+
+func envelopeIDOf(raw []byte) pqcrypto.UUID {
+	var e struct {
+		ID pqcrypto.UUID `json:"envelope_id"`
+	}
+	json.Unmarshal(raw, &e)
+	return e.ID
 }

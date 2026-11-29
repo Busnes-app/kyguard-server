@@ -9,7 +9,9 @@ import (
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
+	"database/sql"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/Busnes-app/ky-primitives/recoverykey"
 
 	"github.com/Busnes-app/kyguard-server/internal/brokerproto"
+	"github.com/Busnes-app/kyguard-server/internal/config"
 	"github.com/Busnes-app/kyguard-server/internal/cptrust"
 	"github.com/Busnes-app/kyguard-server/internal/pqcrypto"
 	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
@@ -36,13 +39,15 @@ type CP struct {
 	L     *brokerproto.Listener
 	Srv   *httptest.Server
 	Pool  pqcrypto.UUID
+	db    config.DatabaseConfig
 }
 
 // NewCP starts a listener for Host.
 func NewCP(t *testing.T) *CP {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, testdb.Config(t))
+	db := testdb.Config(t)
+	st, err := store.Open(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +56,7 @@ func NewCP(t *testing.T) *CP {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &CP{T: t, Store: st, Dep: pqtest.New(t), CA: ca, Pool: pqtest.UUID()}
+	c := &CP{T: t, Store: st, Dep: pqtest.New(t), CA: ca, Pool: pqtest.UUID(), db: db}
 	if err := st.Guard().ImportBundle(ctx, &store.BootstrapBundle{DeploymentID: string(c.Dep.ID), Fingerprint: string(c.Dep.Fingerprint), Bundle: c.Dep.Bundle}, "host"); err != nil {
 		t.Fatal(err)
 	}
@@ -197,4 +202,50 @@ func (c *CP) Submit(raw []byte) {
 	if _, _, err := c.L.Trust.Submit(context.Background(), raw, "custodian", ""); err != nil {
 		c.T.Fatal(err)
 	}
+}
+
+// Snapshot copies the Control Plane database to a SQLite file, as a capsule holds it.
+func (c *CP) Snapshot() string {
+	c.T.Helper()
+	ctx := context.Background()
+	dest := filepath.Join(c.T.TempDir(), "ky_server.db")
+	if c.Store.Driver() == "postgres" {
+		if err := c.Store.SnapshotToSQLite(ctx, dest); err != nil {
+			c.T.Fatal(err)
+		}
+		return dest
+	}
+	db, err := sql.Open("sqlite", c.db.DSN)
+	if err != nil {
+		c.T.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, dest); err != nil {
+		c.T.Fatal(err)
+	}
+	return dest
+}
+
+// Restore restarts the Control Plane on a snapshot as a restore leaves it: the same CA and
+// bundle, the database as of the snapshot, and every account held until its broker
+// reconciles it (spec §9.4 rule 3). Brokers must Dial again.
+func (c *CP) Restore(snapshot string) {
+	c.T.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, config.DatabaseConfig{Driver: "sqlite", DSN: snapshot, AuditKey: testdb.AuditKey})
+	if err != nil {
+		c.T.Fatal(err)
+	}
+	c.T.Cleanup(func() { st.Close() })
+	if err := st.Settings().SetSetting(ctx, store.RestoreHoldSetting, "1"); err != nil {
+		c.T.Fatal(err)
+	}
+	if _, err := st.Vault().HoldRestoredAccounts(ctx); err != nil {
+		c.T.Fatal(err)
+	}
+	c.L.CloseAll()
+	c.Srv.Close()
+	c.Store, c.db = st, config.DatabaseConfig{Driver: "sqlite", DSN: snapshot}
+	c.L = &brokerproto.Listener{Store: st, Trust: cptrust.New(st), CA: c.CA, MinVersion: "0.1.0"}
+	c.Srv = c.Serve(Host)
 }

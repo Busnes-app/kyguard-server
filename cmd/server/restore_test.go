@@ -168,7 +168,7 @@ INSERT INTO sessions VALUES ('a', 'u1'), ('b', 'u2');`); err != nil {
 	if err := restore(path, target, "busnes_app", shares, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, said := range []string{"Scheduled deposits are OFF", "Sessions deleted from the restored copy: 2", "Replica configuration record removed"} {
+	for _, said := range []string{"Scheduled deposits are OFF", "Sessions deleted from the restored copy: 2", "Replica configuration record removed", "Every account is held"} {
 		if !strings.Contains(out.String(), said) {
 			t.Fatalf("restore does not say %q: %s", said, out.String())
 		}
@@ -181,6 +181,10 @@ INSERT INTO sessions VALUES ('a', 'u1'), ('b', 'u2');`); err != nil {
 	var v string
 	if err := db.QueryRow(`SELECT value FROM server_settings WHERE key = 'backup_interval_sec'`).Scan(&v); err != nil || v != "0" {
 		t.Fatalf("backup_interval_sec = %q, %v; want 0", v, err)
+	}
+	// The first start holds every account until its broker has reconciled it.
+	if err := db.QueryRow(`SELECT value FROM server_settings WHERE key = ?`, store.RestoreHoldSetting).Scan(&v); err != nil || v != "1" {
+		t.Fatalf("%s = %q, %v; want 1", store.RestoreHoldSetting, v, err)
 	}
 	var sessions, fingerprints int
 	if err := db.QueryRow(`SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM server_settings WHERE key = 'replica_config_fingerprint')`).Scan(&sessions, &fingerprints); err != nil || sessions != 0 || fingerprints != 0 {
@@ -348,7 +352,7 @@ func TestSQLiteBackupRestoreRoundTrip(t *testing.T) {
 	must(restore(capsulePath, target, "busnes_app", shares, &out))
 
 	restoredDB := filepath.Join(target, "data", "ky_server.db")
-	skip := map[string]string{"sessions": "", "server_settings": "key NOT IN ('backup_interval_sec', 'replica_config_fingerprint')"}
+	skip := map[string]string{"sessions": "", "server_settings": "key NOT IN ('backup_interval_sec', 'replica_config_fingerprint', '" + store.RestoreHoldSetting + "')"}
 	before, after := sqliteTexts(t, filepath.Join(cfg.Database.DataDir, "ky_server.db"), skip), sqliteTexts(t, restoredDB, skip)
 	if len(before) != len(after) {
 		t.Errorf("restored schema has %d tables, source %d", len(after), len(before))

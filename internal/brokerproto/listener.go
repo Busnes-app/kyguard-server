@@ -362,6 +362,8 @@ func refusal(err error) string {
 		return "locked"
 	case errors.Is(err, store.ErrConflict):
 		return "conflict"
+	case errors.Is(err, store.ErrReconcilePending):
+		return "reconcile_pending"
 	case errors.As(err, &perr):
 		return string(perr)
 	case errors.Is(err, errNotActive), errors.Is(err, errNotInPool), errors.Is(err, errNotSigner),

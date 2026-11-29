@@ -15,6 +15,10 @@ import (
 // ErrLocked means another operation holds the account's rotation lock.
 var ErrLocked = errors.New("account rotation lock is held by another operation")
 
+// ErrReconcilePending refuses a new version or transaction on an account a restore holds
+// until its broker has reconciled it (spec §3.7, §9.4 rule 3).
+var ErrReconcilePending = errors.New("account awaits reconciliation with its broker after a restore")
+
 // ErrTooLarge refuses a chain or descriptor over its size cap.
 var ErrTooLarge = errors.New("record over its size limit")
 
@@ -60,7 +64,18 @@ type VaultStore interface {
 	// Reserve takes the account's rotation lock for op and allocates one more than the
 	// highest version ever allocated or reported (reported is the broker's high-water mark,
 	// §3.7). A retry by the same op returns the same version; ErrLocked if another op holds it.
+	// ReserveEnrollment, Reserve and PutTx refuse a held account with ErrReconcilePending.
 	Reserve(ctx context.Context, accountID, op string, reported uint64) (uint64, error)
+	// HoldRestoredAccounts holds every account once, when a restore left RestoreHoldSetting,
+	// and clears the setting in the same transaction. It returns how many it held.
+	HoldRestoredAccounts(ctx context.Context) (int64, error)
+	// PutHistory stores a verified envelope the broker reconciles, outside any lock, and
+	// raises the version counter to its version. The same bytes again are a no-op; another
+	// envelope under its ID, version or digest is ErrConflict.
+	PutHistory(ctx context.Context, e *StoredEnvelope) error
+	// Reconciled ends a broker's reconciliation of the account: the version counter rises to
+	// reported, a non-empty health is set, and the hold is lifted, in one transaction.
+	Reconciled(ctx context.Context, accountID string, reported uint64, health, reason string) error
 	// PutEnvelope stores a sealed candidate under op's lock at the reserved version. Storing
 	// the same bytes again is a no-op.
 	PutEnvelope(ctx context.Context, op string, e *StoredEnvelope) error
@@ -143,10 +158,13 @@ type Account struct {
 	PoolID               string
 	Status               string
 	CurrentEnvelopeID    string
+	CurrentVersion       uint64 // of the current envelope, 0 without one
 	HighestSecretVersion uint64
 	Health               string
 	HealthReason         string
-	CreatedAt            time.Time
+	// ReconcilePending holds the account after a restore until its broker reconciles it.
+	ReconcilePending bool
+	CreatedAt        time.Time
 }
 
 // Lease is a checkout lease as the broker reports it.
@@ -231,16 +249,17 @@ func (v vaultStore) CreateAccount(ctx context.Context, a *Account) error {
 	return err
 }
 
-const accountCols = `id, asset_id, name, account_kind, COALESCE(pool_id, ''), status, COALESCE(current_envelope_id, ''), highest_secret_version, health, health_reason, created_at`
+const accountCols = `id, asset_id, name, account_kind, COALESCE(pool_id, ''), status, COALESCE(current_envelope_id, ''),
+ COALESCE((SELECT secret_version FROM secret_envelopes WHERE envelope_id = accounts.current_envelope_id), 0), highest_secret_version, health, health_reason, reconcile_pending, created_at`
 
 func scanAccount(row interface{ Scan(...any) error }) (*Account, error) {
 	var a Account
-	var hv int64
-	err := row.Scan(&a.ID, &a.AssetID, &a.Name, &a.AccountKind, &a.PoolID, &a.Status, &a.CurrentEnvelopeID, &hv, &a.Health, &a.HealthReason, &a.CreatedAt)
+	var cv, hv, held int64
+	err := row.Scan(&a.ID, &a.AssetID, &a.Name, &a.AccountKind, &a.PoolID, &a.Status, &a.CurrentEnvelopeID, &cv, &hv, &a.Health, &a.HealthReason, &held, &a.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	a.HighestSecretVersion = uint64(hv)
+	a.CurrentVersion, a.HighestSecretVersion, a.ReconcilePending = uint64(cv), uint64(hv), held != 0
 	return &a, err
 }
 
@@ -311,6 +330,102 @@ func (v vaultStore) heldBy(ctx context.Context, tx *sql.Tx, accountID string) (s
 	return op, uint64(ver), err
 }
 
+// notHeld refuses, with ErrReconcilePending, new work on an account a restore holds.
+func (v vaultStore) notHeld(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, accountID string) error {
+	var held int
+	err := q.QueryRowContext(ctx, v.s.rebind(`SELECT reconcile_pending FROM accounts WHERE id = ?`), accountID).Scan(&held)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return err
+	case held != 0:
+		return ErrReconcilePending
+	}
+	return nil
+}
+
+// RestoreHoldSetting is the server setting a restore writes; the next start holds every
+// account until its broker reconciles it.
+const RestoreHoldSetting = "broker_reconcile_pending"
+
+func (v vaultStore) HoldRestoredAccounts(ctx context.Context) (int64, error) {
+	var n int64
+	err := v.s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, v.s.rebind(`DELETE FROM server_settings WHERE key = ?`), RestoreHoldSetting)
+		if err != nil {
+			return err
+		}
+		if gone, err := res.RowsAffected(); err != nil || gone == 0 {
+			return err
+		}
+		res, err = tx.ExecContext(ctx, `UPDATE accounts SET reconcile_pending = 1`)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return n, err
+}
+
+func (v vaultStore) PutHistory(ctx context.Context, e *StoredEnvelope) error {
+	if len(e.Envelope) > MaxEnvelope {
+		return ErrTooLarge
+	}
+	return v.s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := v.lockAccount(ctx, tx, e.AccountID); err != nil {
+			return err
+		}
+		var have string
+		err := tx.QueryRowContext(ctx, v.s.rebind(`SELECT envelope FROM secret_envelopes WHERE envelope_id = ?`), e.EnvelopeID).Scan(&have)
+		if err == nil {
+			if have == string(e.Envelope) {
+				return nil
+			}
+			return ErrConflict
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, v.s.rebind(`INSERT INTO secret_envelopes (envelope_id, account_id, secret_version, envelope_kind, digest, envelope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`),
+			e.EnvelopeID, e.AccountID, int64(e.SecretVersion), e.EnvelopeKind, e.Digest, string(e.Envelope), time.Now().UTC()); err != nil {
+			if errors.Is(uniqueErr(err), ErrAlreadyExists) {
+				return ErrConflict // another envelope holds this version or digest
+			}
+			return err
+		}
+		return v.raise(ctx, tx, e.AccountID, e.SecretVersion)
+	})
+}
+
+// raise lifts the account's version counter to at least version.
+func (v vaultStore) raise(ctx context.Context, tx *sql.Tx, accountID string, version uint64) error {
+	_, err := tx.ExecContext(ctx, v.s.rebind(`UPDATE accounts SET highest_secret_version = ? WHERE id = ? AND highest_secret_version < ?`),
+		int64(min(version, 1<<63-1)), accountID, int64(min(version, 1<<63-1)))
+	return err
+}
+
+func (v vaultStore) Reconciled(ctx context.Context, accountID string, reported uint64, health, reason string) error {
+	return v.s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := v.lockAccount(ctx, tx, accountID); err != nil {
+			return err
+		}
+		if err := v.raise(ctx, tx, accountID, reported); err != nil {
+			return err
+		}
+		if health != "" {
+			if _, err := tx.ExecContext(ctx, v.s.rebind(`UPDATE accounts SET health = ?, health_reason = ? WHERE id = ?`), health, reason, accountID); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, v.s.rebind(`UPDATE accounts SET reconcile_pending = 0 WHERE id = ?`), accountID)
+		return err
+	})
+}
+
 // notEnded refuses, with ErrConflict, an operation that already has receipts on the account.
 func (v vaultStore) notEnded(ctx context.Context, tx *sql.Tx, accountID, op string) error {
 	var ended int
@@ -341,6 +456,9 @@ func (v vaultStore) Reserve(ctx context.Context, accountID, op string, reported 
 		}
 		if holder != "" {
 			return ErrLocked
+		}
+		if err := v.notHeld(ctx, tx, accountID); err != nil {
+			return err
 		}
 		// An operation that already ended never reserves again: a late retry would take a new
 		// version and a lock nothing releases (PR Reviewer Guide on #10).
@@ -666,6 +784,9 @@ func (v vaultStore) ReserveEnrollment(ctx context.Context, accountID, op, reques
 			version = held
 			return nil
 		}
+		if err := v.notHeld(ctx, tx, accountID); err != nil {
+			return err
+		}
 		// A completed enrollment's retry takes no new version or lock (PR Reviewer Guide
 		// "Retry Idempotency" on #15), and neither does one whose transaction was already
 		// submitted: the stored transaction is immutable and names the old version
@@ -824,6 +945,10 @@ func (v vaultStore) TakePushes(ctx context.Context, brokerID string, limit int, 
 }
 
 func (v vaultStore) PutTx(ctx context.Context, requestID, accountID, actionType, digest string, raw []byte) error {
+	// Only startup sets the hold, so checking it before the insert cannot race.
+	if err := v.notHeld(ctx, v.s.db, accountID); err != nil {
+		return err
+	}
 	// Insert-or-keep, then compare: two identical submissions racing on PostgreSQL both
 	// succeed, and a different transaction under the same request ID is a conflict (Guide
 	// on #15, "Concurrent retries").

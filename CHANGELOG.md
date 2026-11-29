@@ -16,6 +16,9 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 - Recovery key pinning, KyRecovery pairing, and production backup exports and
   deposits require the exact key and topology authorized by the signed
   bootstrap bundle.
+- After a restore, every account is held until its broker reconnects. The broker
+  uploads the policies and receipt chains the capsule is missing; the Control
+  Plane takes only what verifies and never reuses a secret version.
 
 ### Upgrade impact
 
@@ -23,6 +26,9 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
   matching pins work as-is. Backups with a missing bundle or a different key
   or share topology stop before sealing. The disposable restore drill still runs.
   See [Backups and disaster recovery](docs/DISASTER-RECOVERY.md).
+- Upgrade brokers with the server: an older broker never reconciles, so after a
+  restore its accounts stay held. A broker paired after the capsule was taken is
+  not admitted until the next release. See [Restoring](docs/RESTORE.md).
 
 ## ce725260cac75dad271a448ac1de1133a14a739b
 

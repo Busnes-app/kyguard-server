@@ -7,6 +7,12 @@ Provides the unified Database Abstraction Layer (DAL) supporting pluggable backe
 Owns data models, store interfaces (`UserStore`, `SessionStore`, `GroupStore`, `AuditStore`, `SettingsStore`), dialect translations, and schema migrations.
 
 ## Local Contracts
+- Restore hold (spec §3.7, §9.4 rule 3). Migration 303 adds `accounts.reconcile_pending`.
+  `HoldRestoredAccounts` consumes `RestoreHoldSetting` and holds every account in one
+  transaction. `Reserve` and `ReserveEnrollment` refuse a new allocation on a held account
+  (`ErrReconcilePending`), and so does `PutTx`. Only `Reconciled` lifts the hold, after
+  raising the version counter. `PutHistory` stores a reconciled envelope without a lock
+  and raises the counter to its version.
 - `Guard().BrowserKey` scopes encrypted user bundles to the user, issuer and subject.
   Migration 302 adds `browser_keys` to the snapshot and migration inventory.
   Creation is atomic with its audit record and only exact retries can reuse the row.

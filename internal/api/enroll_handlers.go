@@ -77,6 +77,9 @@ func (s *Server) handleReserveEnrollment(w http.ResponseWriter, r *http.Request)
 	case errors.Is(err, store.ErrConflict):
 		s.writeError(w, http.StatusConflict, "this enrollment already ended or was submitted; start a new one")
 		return
+	case errors.Is(err, store.ErrReconcilePending):
+		s.writeError(w, http.StatusConflict, reconcilePendingMsg)
+		return
 	case err != nil:
 		s.writeError(w, http.StatusInternalServerError, "could not reserve")
 		return
@@ -161,7 +164,10 @@ func (s *Server) handleSubmitEnrollment(w http.ResponseWriter, r *http.Request) 
 		s.writeError(w, http.StatusConflict, "the reservation changed")
 		return
 	}
-	if err := vs.PutTx(r.Context(), string(requestID), string(account), tx.Action.ActionType, string(txd.Hex()), req.Tx); err != nil {
+	if err := vs.PutTx(r.Context(), string(requestID), string(account), tx.Action.ActionType, string(txd.Hex()), req.Tx); errors.Is(err, store.ErrReconcilePending) {
+		s.writeError(w, http.StatusConflict, reconcilePendingMsg)
+		return
+	} else if err != nil {
 		s.writeError(w, http.StatusConflict, "a different transaction holds this request id")
 		return
 	}

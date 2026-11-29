@@ -83,6 +83,22 @@ func TestEnrollmentRoutes(t *testing.T) {
 			t.Fatalf("%s allocated a version", name)
 		}
 	}
+	// A restore holds the account: no lock and no version until its broker reconciles it.
+	if err := st.Settings().SetSetting(ctx, store.RestoreHoldSetting, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Vault().HoldRestoredAccounts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if w := postJSON(srv, user, base, reserve(alice, reqID)); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "reconciliation") {
+		t.Fatalf("held: %d %s", w.Code, w.Body)
+	}
+	if op, _, _ := st.Vault().Lock(ctx, string(acct)); op != "" {
+		t.Fatal("a held account took the lock")
+	}
+	if err := st.Vault().Reconciled(ctx, string(acct), 0, "", ""); err != nil {
+		t.Fatal(err)
+	}
 	w := postJSON(srv, user, base, reserve(alice, reqID))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("reserve: %d %s", w.Code, w.Body)

@@ -12,6 +12,9 @@ import (
 	"github.com/Busnes-app/kyguard-server/internal/store"
 )
 
+// reconcilePendingMsg refuses work on an account a restore holds (spec §3.7, §9.4 rule 3).
+const reconcilePendingMsg = "the account awaits reconciliation with its broker after a restore; try again once the broker has reconnected"
+
 func (s *Server) txRoutes() {
 	// Submitting a transaction is a broker action: it needs a fresh step-up (§7.3 rule 6).
 	// The rest continue that transaction (decision 78).
@@ -85,6 +88,9 @@ func (s *Server) handleSubmitTx(w http.ResponseWriter, r *http.Request) {
 	d, _ := pqcrypto.ObjDigest(&tx)
 	if err := s.store.Vault().PutTx(r.Context(), string(tx.RequestID), string(account), tx.Action.ActionType, string(d.Hex()), req.Tx); errors.Is(err, store.ErrConflict) {
 		s.writeError(w, http.StatusConflict, "a different transaction holds this request id")
+		return
+	} else if errors.Is(err, store.ErrReconcilePending) {
+		s.writeError(w, http.StatusConflict, reconcilePendingMsg)
 		return
 	} else if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "could not store the transaction")

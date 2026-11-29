@@ -160,6 +160,11 @@ func prepareStart(ctx context.Context, cfg *config.Config, st store.Store) error
 	if err := checkBrokerCA(ctx, cfg, st); err != nil {
 		return err
 	}
+	if n, err := st.Vault().HoldRestoredAccounts(ctx); err != nil {
+		return fmt.Errorf("hold restored accounts: %w", err)
+	} else if n > 0 {
+		log.Printf("[BROKER] restored from a capsule: %d accounts held until their brokers reconcile them", n)
+	}
 	err := backup.SyncRecoveryKey(ctx, cfg, st)
 	if errors.Is(err, backup.ErrRecoveryKeyUnavailable) {
 		log.Printf("[BACKUP] %s", recoveryclient.AuditSafe(err.Error()))
@@ -496,6 +501,7 @@ func restore(capsulePath, targetDir, expectService string, shares []string, stdo
 	fmt.Fprintf(stdout, "Sessions deleted from the restored copy: %d. Everyone signs in again.\n", cleared.sessions)
 	fmt.Fprintf(stdout, "CLI login codes and outstanding broker pairing tokens deleted: %d and %d.\n", cleared.cliCodes, cleared.pairingTokens)
 	fmt.Fprintln(stdout, "Replica configuration record removed from the restored copy; its first PostgreSQL start records a new one.")
+	fmt.Fprintln(stdout, "Every account is held at the first start until its broker reconnects and uploads what the capsule is missing.")
 	return nil
 }
 
@@ -522,6 +528,11 @@ func prepareRestoredDatabase(dbPath string) (restoreCleared, error) {
 	defer tx.Rollback()
 	if _, err := tx.Exec(`INSERT INTO server_settings (key, value, updated_at) VALUES ('backup_interval_sec', '0', ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, time.Now().UTC()); err != nil {
+		return cleared, err
+	}
+	// The first start holds every account until its broker has reconciled it (§3.7).
+	if _, err := tx.Exec(`INSERT INTO server_settings (key, value, updated_at) VALUES (?, '1', ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, store.RestoreHoldSetting, time.Now().UTC()); err != nil {
 		return cleared, err
 	}
 	if _, err := tx.Exec(`DELETE FROM server_settings WHERE key = ?`, config.ReplicaConfigSetting); err != nil {

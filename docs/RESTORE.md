@@ -145,6 +145,7 @@ Restored 4 files from capsule cap-KyGuard-1788605720094118543
   recovery key: 886ff52c...
   payload hash: 8a053985...
 Scheduled deposits are OFF in the restored copy. Turn them back on in Backup & recovery once this server is the one in service.
+Every account is held at the first start until its broker reconnects and uploads what the capsule is missing.
 ```
 
 **Check it against KyRecovery's record.** The capsule ID and `created` must match the
@@ -256,6 +257,12 @@ as before, and start.
    back the same key.
 3. Check the audit log: the last events before the restore are there, followed by your
    sign-in.
+4. Check the brokers. The first start logs `restored from a capsule: N accounts held`. A held
+   account takes no rotation, enrollment or checkout (409) until its broker reconnects. The
+   broker then uploads the policies and receipt chains the capsule is missing, and the
+   server takes them only if they verify. Each broker logs an alert that the Control Plane
+   was behind, then `reconciled <account>`. A broker paired after the capsule was taken is
+   not admitted yet, and its accounts stay held.
 
 ## Step 5: decide what to trust
 
