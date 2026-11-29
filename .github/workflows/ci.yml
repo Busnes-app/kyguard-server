@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue tests each PR on top of the queue before it merges.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -40,6 +43,11 @@ jobs:
           # a main push is triggered by whoever merged.
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             PR_AUTHOR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].user.login // ""')
+          fi
+          # A merge-queue ref is gh-readonly-queue/<base>/pr-<number>-<sha>.
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            pr=${GITHUB_REF##*/pr-}
+            PR_AUTHOR=$(gh api "repos/$GITHUB_REPOSITORY/pulls/${pr%%-*}" --jq .user.login)
           fi
           if [ "$PR_AUTHOR" = 'dependabot[bot]' ]; then
             echo 'Dependabot PR: release notes not required'
