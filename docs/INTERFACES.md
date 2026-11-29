@@ -373,11 +373,12 @@ Source: [backup handlers](../internal/api/backup_handlers.go).
 
 Pairing uses a six-digit code from the KyRecovery administrator. The recovery URL
 must be HTTPS; redirects and reserved destinations are refused, with an explicit
-opt-in for private/CGNAT LAN destinations. Compare the recovery-key fingerprint out
-of band. Manual pinning uses standard Base64 of the 1216-byte suite public key and
-the ceremony's topology (`2 <= threshold <= total_shares <= 255`). A different
-existing pin is 409. Pins and pairings take a database-wide lock and are read back, so on
-PostgreSQL replicas two different keys pinned at once give one 200 and one 409; another
+opt-in for private/CGNAT LAN destinations. Verify the bootstrap fingerprint out of band.
+Manual pinning uses standard Base64 of the 1216-byte suite public key and the ceremony's
+topology (`2 <= threshold <= total_shares <= 255`). Pinning, pairing, export and deposit
+require the signed recovery key and topology. A missing bootstrap bundle is 412, a key
+or topology mismatch is 409, and a failed authority read or verification is 503.
+Pins and pairings take a database-wide lock and are read back. Another
 replica holding the lock past 10 seconds, or an unconfirmed operation after lock loss, is
 503. Some write-once rows may already have committed: inspect status/audit and retry with
 the same key and topology to complete them. Pairing/pinning are write-once; unpair deletes only the URL and
@@ -448,7 +449,7 @@ normally go to stderr. Setup/operational failures return a nonzero exit status.
 | `break-glass create -username NAME` | Create a break-glass administrator with a generated 24-character password and a new TOTP secret; refused for a taken name, an invalid name or a sixth account. Audited `break_glass.created` (`severity=critical`) | The password and the `otpauth://` provisioning URI on stdout, once; nothing shows them again |
 | `break-glass reset-totp -username NAME` | Replace a break-glass account's TOTP secret and revoke its sessions; refused for any other account. Audited `break_glass.totp_reset` | The new provisioning URI on stdout, once |
 | `backup-drill` | Collect the payload (SQLite file, or a PostgreSQL snapshot); seal/open with throwaway keys and check restore recipe | Human summary on stdout with PASSED/FAILED and per-check results; exit status 1 when the drill FAILED |
-| `export-capsule [-out PATH]` | Require suite pin; seal payload to custodian public key; default output `<capsule-id>.kycap` | File plus capsule/key/size confirmation on stderr |
+| `export-capsule [-out PATH]` | Require a suite pin matching the signed recovery manifest; default output `<capsule-id>.kycap` | File plus capsule/key/size confirmation on stderr |
 | `deposit` | Seal once and deliver to configured destinations | Audit record; remote success logs capsule/time/digest on stderr; failures on stderr; no JSON stdout contract |
 | `restore -capsule PATH -to DIRECTORY [-service NAME]` | Read custodian shares from stdin, one `ky2-…` line each; target must be empty; expected service defaults to `KY_APP_NAME`, then `KyGuard` | Authenticated manifest/restore result on stdout; optional terminal prompt on stderr. In the restored database, in one transaction: the backup schedule off (`backup_interval_sec` = 0), every `sessions` row, every CLI login code and every unconsumed broker pairing token deleted, and the `replica_config_fingerprint` row deleted; it prints what it did. The admin turns the schedule back on |
 

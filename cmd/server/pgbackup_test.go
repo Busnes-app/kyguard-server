@@ -21,6 +21,7 @@ import (
 	"github.com/Busnes-app/kyguard-server/internal/api"
 	"github.com/Busnes-app/kyguard-server/internal/backup"
 	"github.com/Busnes-app/kyguard-server/internal/config"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 	"github.com/Busnes-app/kyguard-server/internal/store"
 	"github.com/Busnes-app/kyguard-server/internal/testdb"
 )
@@ -40,14 +41,11 @@ func throwawayKit(t *testing.T) (recoveryclient.RecoveryKey, recoverykey.Private
 	return recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}, priv, []string{shares[0].String(), shares[2].String()}
 }
 
-// pinKey pins k as the pin handler does: the lib's write-once pin, then the shared record.
+// pinKey imports the recovery manifest and pins k through the production adapter.
 func pinKey(t *testing.T, cfg *config.Config, st store.Store, k recoveryclient.RecoveryKey) {
 	t.Helper()
-	settings := backup.Settings(context.Background(), st.Settings())
-	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, settings, k); err != nil {
-		t.Fatal(err)
-	}
-	if err := backup.RecordRecoveryKey(settings, k); err != nil {
+	pqtest.WithRecovery(t, k.Public, k.Threshold, k.TotalShares).Import(t, st)
+	if err := backup.PinRecoveryKey(context.Background(), cfg, st, k); err != nil {
 		t.Fatal(err)
 	}
 }

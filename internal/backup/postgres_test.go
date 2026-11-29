@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -73,6 +74,7 @@ func TestPostgresDepositSendsOnlyASealedCapsule(t *testing.T) {
 	}
 	settings := backup.Settings(ctx, st.Settings())
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, settings, recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +140,7 @@ func TestPostgresUnknownSchemaSealsNothing(t *testing.T) {
 	ctx := context.Background()
 	settings := backup.Settings(ctx, st.Settings())
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, settings, recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@
 package pqtest
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Busnes-app/kyguard-server/internal/pqcrypto"
 	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/canonical"
+	"github.com/Busnes-app/kyguard-server/internal/store"
 )
 
 // Deployment is a test deployment and its custodian keys.
@@ -39,6 +41,28 @@ func UUID() pqcrypto.UUID {
 // New builds a deployment with two custodians and threshold 2.
 func New(t testing.TB) *Deployment {
 	t.Helper()
+	rk, err := recoverykey.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := WithRecovery(t, rk.Public(), 2, 3)
+	d.Recovery = rk
+	return d
+}
+
+// Import installs the deployment's bundle in an isolated test store.
+func (d *Deployment) Import(t testing.TB, st store.Store) {
+	t.Helper()
+	if err := st.Guard().ImportBundle(context.Background(), &store.BootstrapBundle{
+		DeploymentID: string(d.ID), Fingerprint: string(d.Fingerprint), Bundle: d.Bundle,
+	}, "host"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WithRecovery signs a bundle for a recovery key and topology supplied by the test.
+func WithRecovery(t testing.TB, pub recoverykey.PublicKey, threshold, total int) *Deployment {
+	t.Helper()
 	d := &Deployment{ID: UUID()}
 	for range 2 {
 		k, err := pqcrypto.GenerateSigningKey()
@@ -47,18 +71,13 @@ func New(t testing.TB) *Deployment {
 		}
 		d.Custodians = append(d.Custodians, k)
 	}
-	rk, err := recoverykey.Generate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.Recovery = rk
 	cs := pqcrypto.CustodianSetManifest{Header: d.Header(pqcrypto.TypeCustodianSet, pqcrypto.ScopeDeployment, d.ID, 1), Threshold: 2}
 	for _, k := range d.Custodians {
 		cs.Custodians = append(cs.Custodians, pqcrypto.Custodian{CustodianID: UUID(), SigPub: k.Public()})
 	}
 	d.sign(t, &cs)
 	rm := pqcrypto.RecoveryKeyManifest{Header: d.Header(pqcrypto.TypeRecoveryKey, pqcrypto.ScopeDeployment, d.ID, 1),
-		RecoveryKeyID: pqcrypto.HexID(rk.Public().ID()), RecoveryPubkey: rk.Public().Bytes(), Threshold: 2, TotalShares: 3}
+		RecoveryKeyID: pqcrypto.HexID(pub.ID()), RecoveryPubkey: pub.Bytes(), Threshold: threshold, TotalShares: total}
 	d.sign(t, &rm)
 	d.Bundle = Canon(t, &pqcrypto.Bundle{DeploymentID: d.ID, CustodianSet: cs, RecoveryKey: rm})
 	fp, err := pqcrypto.BundleFingerprint(d.Bundle)

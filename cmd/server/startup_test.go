@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,7 @@ func TestStartupRefusesARecoveryPubForAnotherKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, stA)
 	key := recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}
 	if err := backup.PinRecoveryKey(context.Background(), a, stA, key); err != nil {
 		t.Fatal(err)

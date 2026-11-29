@@ -67,6 +67,11 @@ live in `recoveryclient` and in the settings rows it reads and writes through th
   unexported; `TestPinRowNames` fails if they drift. `RecordRecoveryKeyFromFile` is
   `migrate-postgres`'s: it records a source's `recovery.pub` when it is the pin and refuses
   a pin with no matching file.
+- Production pinning and sealing (§9.4) verify the imported bootstrap bundle and require
+  the key bytes and both topology fields to match its signed recovery manifest. Pairing
+  requires the bundle before it sends the one-time code. Scheduled runs check within the
+  library's collection callback, after the attempt stamp. The isolated drill uses disposable
+  keys and leaves the pin untouched.
 - Snapshot scratch (`scratch.go`): `snapshotScratch` makes a 0700 `snapshot-*` directory and
   holds a `flock` on it until release; `RemoveStaleSnapshots` (startup, `cmd/server`
   `prepareStart`) removes only real directories of this user whose lock is free, never

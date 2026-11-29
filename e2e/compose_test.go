@@ -26,6 +26,7 @@ import (
 	"github.com/Busnes-app/ky-primitives/recoverykey"
 	"github.com/Busnes-app/ky-primitives/totp"
 	"github.com/Busnes-app/kyguard-server/internal/auth"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 )
 
 type project struct {
@@ -545,6 +546,15 @@ func TestReplicaFailover(t *testing.T) {
 		t.Fatal(err)
 	}
 	shares := split[0].String() + "\n" + split[2].String() + "\n"
+	d := pqtest.WithRecovery(t, priv.Public(), 2, 3)
+	bundle := filepath.Join(t.TempDir(), "bootstrap.json")
+	if err := os.WriteFile(bundle, d.Bundle, 0644); err != nil {
+		t.Fatal(err)
+	}
+	app := p.appContainers()[0]
+	p.must(nil, "docker", "cp", bundle, app+":/tmp/kyguard-bootstrap.json")
+	p.must(nil, "docker", "exec", app, "/app/kyguard-server", "import-bundle",
+		"--bundle", "/tmp/kyguard-bootstrap.json", "--fingerprint", string(d.Fingerprint))
 	// Subtests run in order; the project's helpers report to the one running.
 	step := func(name string, f func(t *testing.T)) {
 		t.Run(name, func(t *testing.T) {

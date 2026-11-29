@@ -130,7 +130,8 @@ jobs:
     name: Go tests (PostgreSQL)
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Two race suites plus fuzzing take 9-15 minutes on hosted runners.
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:17-alpine

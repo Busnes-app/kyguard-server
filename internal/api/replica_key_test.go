@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,6 +51,7 @@ func TestSecondReplicaMaterializesThePinnedKey(t *testing.T) {
 			b, cfgB := replicaB(t, cfg)
 			session := loginAs(t, a, st, "alice", "admin")
 			priv, _ := recoverykey.Generate()
+			pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 			key := recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}
 			if via == "pin" {
 				if w := adminDo(t, a, session, "POST", "/api/backup/pin-key", pinBody(priv.Public(), 2, 3)); w.Code != http.StatusOK {
@@ -101,6 +103,7 @@ func TestReplicaWithADifferentRecoveryPubIsRefused(t *testing.T) {
 	_, cfgB := replicaB(t, cfg)
 	session := loginAs(t, a, st, "alice", "admin")
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if w := adminDo(t, a, session, "POST", "/api/backup/pin-key", pinBody(priv.Public(), 2, 3)); w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
@@ -127,6 +130,7 @@ func TestPostgresDepositRefusesAnUnknownSchema(t *testing.T) {
 	cfg.Backup.Keep = 2
 	session := loginAs(t, srv, st, "alice", "admin")
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(priv.Public(), 2, 3)); w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
@@ -147,8 +151,7 @@ func TestPostgresDepositRefusesAnUnknownSchema(t *testing.T) {
 	}
 }
 
-// Through a round-robin proxy, two admins pin different keys on two replicas at once: one
-// gets 200, the other 409, and both replicas then report the winner's key and topology.
+// The signed key wins even when a second replica tries to pin a different key concurrently.
 func TestConcurrentPinsOnTwoReplicasPinOneKey(t *testing.T) {
 	a, st, cfg := setupTestServer(t)
 	if st.Driver() != "postgres" {
@@ -157,6 +160,7 @@ func TestConcurrentPinsOnTwoReplicasPinOneKey(t *testing.T) {
 	b, _ := replicaB(t, cfg)
 	session := loginAs(t, a, st, "alice", "admin")
 	privA, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, privA.Public(), 2, 3).Import(t, st)
 	privB, _ := recoverykey.Generate()
 	codes := make([]int, 2)
 	start := make(chan struct{})
@@ -175,12 +179,8 @@ func TestConcurrentPinsOnTwoReplicasPinOneKey(t *testing.T) {
 	close(start)
 	wg.Wait()
 	winner, k, n := privA.Public().ID(), 2.0, 3.0
-	switch {
-	case codes[0] == http.StatusOK && codes[1] == http.StatusConflict:
-	case codes[1] == http.StatusOK && codes[0] == http.StatusConflict:
-		winner, k, n = privB.Public().ID(), 3, 5
-	default:
-		t.Fatalf("concurrent pins answered %v, want one 200 and one 409", codes)
+	if codes[0] != http.StatusOK || codes[1] != http.StatusConflict {
+		t.Fatalf("concurrent pins answered %v, want [200 409]", codes)
 	}
 	for name, srv := range map[string]*api.Server{"A": a, "B": b} {
 		w := adminDo(t, srv, session, "GET", "/api/backup/status", nil)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -82,18 +83,25 @@ func TestPinKeyIsWriteOnce(t *testing.T) {
 	srv, st, _ := setupTestServer(t)
 	session := loginAs(t, srv, st, "alice", "admin")
 	first, _ := recoverykey.Generate()
-	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(first.Public(), 2, 3)); w.Code != http.StatusOK {
-		t.Fatalf("pin: got %d: %s", w.Code, w.Body.String())
+	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(first.Public(), 2, 3)); w.Code != http.StatusPreconditionFailed {
+		t.Fatalf("pin without a bootstrap bundle: got %d: %s", w.Code, w.Body.String())
 	}
-	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(first.Public(), 2, 3)); w.Code != http.StatusOK {
-		t.Fatalf("same key again: got %d: %s", w.Code, w.Body.String())
-	}
+	pqtest.WithRecovery(t, first.Public(), 2, 3).Import(t, st)
 	other, _ := recoverykey.Generate()
 	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(first.Public(), 3, 5)); w.Code != http.StatusConflict {
 		t.Fatalf("different custodian topology: got %d, want 409: %s", w.Code, w.Body.String())
 	}
 	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(other.Public(), 2, 3)); w.Code != http.StatusConflict {
 		t.Fatalf("different key: got %d, want 409: %s", w.Code, w.Body.String())
+	}
+	if statusOf(t, srv, session)["key_pinned"] != false {
+		t.Fatal("a refused pin left a key behind")
+	}
+	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(first.Public(), 2, 3)); w.Code != http.StatusOK {
+		t.Fatalf("pin: got %d: %s", w.Code, w.Body.String())
+	}
+	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(first.Public(), 2, 3)); w.Code != http.StatusOK {
+		t.Fatalf("same key again: got %d: %s", w.Code, w.Body.String())
 	}
 	var pinned, refused bool
 	for _, rec := range auditRows(t, st, "admin.backup_key_pin") {
@@ -110,6 +118,59 @@ func TestPinKeyIsWriteOnce(t *testing.T) {
 	status := statusOf(t, srv, session)
 	if status["key_pinned"] != true || status["recovery_key_id"] != first.Public().ID() {
 		t.Errorf("status after pin: %v", status)
+	}
+}
+
+func TestLegacyPinCannotSealWithoutTheSignedKeyAndTopology(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		threshold, total        int
+		otherKey, missingBundle bool
+		status                  int
+	}{
+		{name: "no bundle", threshold: 2, total: 3, missingBundle: true, status: http.StatusPreconditionFailed},
+		{name: "different key", threshold: 2, total: 3, otherKey: true, status: http.StatusConflict},
+		{name: "different threshold", threshold: 3, total: 3, status: http.StatusConflict},
+		{name: "different total", threshold: 2, total: 4, status: http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, st, cfg := setupTestServer(t)
+			ctx := context.Background()
+			priv, err := recoverykey.Generate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pub := priv.Public()
+			if !tc.missingBundle {
+				if tc.otherKey {
+					pqtest.New(t).Import(t, st)
+				} else {
+					pqtest.WithRecovery(t, pub, 2, 3).Import(t, st)
+				}
+			}
+			// Simulate a pin accepted by a release before the manifest gate.
+			if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backupSettings(ctx, st),
+				recoveryclient.RecoveryKey{Public: pub, Threshold: tc.threshold, TotalShares: tc.total}); err != nil {
+				t.Fatal(err)
+			}
+			cfg.Backup.Dir = t.TempDir()
+			cfg.Backup.Keep = 1
+			if err := storePairing(t, cfg, st, "https://recovery.busnes.app", "kyrec_test"); err != nil {
+				t.Fatal(err)
+			}
+			fake := &fakeDepositor{}
+			api.SetRecoveryClientForTest(srv, fake)
+			session := loginAs(t, srv, st, "alice", "admin")
+			for _, route := range []string{"/api/backup/export-capsule", "/api/backup/deposit"} {
+				if w := adminPost(t, srv, session, route); w.Code != tc.status {
+					t.Errorf("%s: got %d, want %d: %.240s", route, w.Code, tc.status, w.Body.String())
+				}
+			}
+			entries, err := os.ReadDir(cfg.Backup.Dir)
+			if err != nil || len(entries) != 0 || fake.got != nil {
+				t.Fatalf("rejected key produced a capsule: entries=%v, deposited=%t, err=%v", entries, fake.got != nil, err)
+			}
+		})
 	}
 }
 
@@ -149,6 +210,7 @@ func TestBackupStatusDoesNotTurnReadFailuresIntoUnpaired(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			pqtest.WithRecovery(t, key.Public(), 2, 3).Import(t, st)
 			if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(key.Public(), 2, 3)); w.Code != http.StatusOK {
 				t.Fatalf("pin fixture: %d %s", w.Code, w.Body.String())
 			}
@@ -188,6 +250,7 @@ func TestBackupEndpointsDoNotHideARecoveryRecordReadFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pqtest.WithRecovery(t, key.Public(), 2, 3).Import(t, st)
 	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(key.Public(), 2, 3)); w.Code != http.StatusOK {
 		t.Fatalf("pin fixture: %d %s", w.Code, w.Body.String())
 	}
@@ -242,6 +305,7 @@ func TestRunWithPinnedKeyAndNoDestination(t *testing.T) {
 	api.SetRecoveryClientForTest(srv, fake)
 	session := loginAs(t, srv, st, "alice", "admin")
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(priv.Public(), 2, 3)); w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
@@ -262,6 +326,7 @@ func TestRunWritesLocalCopy0600(t *testing.T) {
 	api.SetRecoveryClientForTest(srv, fake)
 	session := loginAs(t, srv, st, "alice", "admin")
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(priv.Public(), 2, 3)); w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
@@ -309,6 +374,7 @@ func TestRunWritesLocalCopy0600(t *testing.T) {
 func TestUnpairKeepsPin(t *testing.T) {
 	srv, st, _ := setupTestServer(t)
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	api.SetRecoveryClientForTest(srv, fakePairer{result: recoveryclient.PairingResult{
 		APIToken: "kyrec_live_t",
 		Key:      recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3},
@@ -403,6 +469,7 @@ func TestExportCapsuleRequiresCSRF(t *testing.T) {
 func TestExportCapsuleOnlyPOST(t *testing.T) {
 	srv, st, cfg := setupTestServer(t)
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backupSettings(context.Background(), st), recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
 	}
@@ -479,6 +546,7 @@ func TestRunRefusesAPrivateDestination(t *testing.T) {
 	srv, st, cfg := setupTestServer(t)
 	ctx := context.Background()
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backupSettings(ctx, st),
 		recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
@@ -507,6 +575,7 @@ func TestRunRefusesWithoutADatabaseSnapshot(t *testing.T) {
 	srv, st, cfg := setupTestServer(t)
 	ctx := context.Background()
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backupSettings(ctx, st),
 		recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
@@ -556,6 +625,7 @@ func TestRunReportsAnUnrecordedReceipt(t *testing.T) {
 	srv, st, cfg := setupTestServer(t)
 	ctx := context.Background()
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backupSettings(ctx, st),
 		recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
@@ -616,6 +686,7 @@ func TestPairRemoteOutlivesTheRequest(t *testing.T) {
 	srv, st, cfg := setupTestServer(t)
 	ctx := context.Background()
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	api.SetRecoveryClientForTest(srv, &cancellingPairer{
@@ -679,6 +750,7 @@ func (b *blockingPairer) ClaimPairing(ctx context.Context, serverURL, pairingCod
 func TestWaitDetachedBlocksUntilAPairingFinishes(t *testing.T) {
 	srv, st, cfg := setupTestServer(t)
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	pairer := &blockingPairer{
 		fakePairer: fakePairer{result: recoveryclient.PairingResult{APIToken: "kyrec_live_t",
 			Key: recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}}},
@@ -873,6 +945,7 @@ func TestDetachedTrackingCoversADepositInFlight(t *testing.T) {
 	srv, st, cfg := setupTestServer(t)
 	ctx := context.Background()
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backupSettings(ctx, st), recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
 	}
@@ -933,6 +1006,7 @@ func TestStopDetachedInterruptsADepositInFlight(t *testing.T) {
 	cfg.Backup.DepositInterval = time.Hour
 	ctx := context.Background()
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backupSettings(ctx, st), recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
 	}

@@ -25,3 +25,6 @@ func OnPinLockedForTest(f func(owned context.Context)) func() {
 
 // PinRows are the lib's pin setting names, for tests that check them directly.
 var PinRows = [3]string{pinKeyID, pinThreshold, pinTotalShares}
+
+// PinWithoutManifestForTest isolates the pin storage and lock tests.
+var PinWithoutManifestForTest = pinRecoveryKey

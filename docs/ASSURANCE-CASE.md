@@ -56,8 +56,9 @@ Out of scope: an attacker who runs code on the host or holds both the database a
 4. **Server → its database.** Secrets (the KyRecovery token, retired TOTP secrets) are AES-256-GCM
    sealed; sessions are stored only as SHA-256 hashes; passwords as Argon2id hashes from `ky-primitives/password`.
 5. **Server → KyRecovery.** Capsules are sealed to the suite recovery key before they leave
-   (`ky-primitives/recoveryclient`); the key is pinned write-once, and pairing over plain HTTP is
-   refused ([Disaster recovery](DISASTER-RECOVERY.md#why-tls-matters-here)).
+   (`ky-primitives/recoveryclient`). The write-once pin and every production seal must
+   match the key and topology signed by the Custodians in the verified bootstrap bundle.
+   Pairing uses HTTPS ([Disaster recovery](DISASTER-RECOVERY.md#why-tls-matters-here)).
 
 6. **Browser vault → Control Plane and KyIdentity.** The independent browser edge
    owns the executable client and pins the deployment fingerprint. The Control
@@ -123,8 +124,8 @@ Out of scope: an attacker who runs code on the host or holds both the database a
   failover and storage redundancy stay the operator's ([Replicas](REPLICAS.md)).
 - **A database writer can deny service** by editing the replica fingerprint (startup refuses)
   or the recovery key record (backups refuse); either fails closed.
-- **Pairing with KyRecovery is trust on first use** unless the operator compares the key ID or
-  pins the key by hand.
+- **Recovery key authorization relies on the independently verified bootstrap fingerprint.**
+  The host operator controls the initial import.
 - **No step-up re-authentication** for destructive admin actions; admin-only is the scaffold's
   control (`internal/api/AGENTS.md`).
 - **No independent security audit** has been done.

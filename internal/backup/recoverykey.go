@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Busnes-app/ky-primitives/recoveryclient"
 	"github.com/Busnes-app/kyguard-server/internal/config"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto"
 	"github.com/Busnes-app/kyguard-server/internal/store"
 )
 
@@ -22,6 +24,42 @@ import (
 const RecoveryKeyRecordSetting = "recovery_public_key"
 
 const recoveryKeyRecord = RecoveryKeyRecordSetting
+
+var (
+	ErrRecoveryManifestMissing  = errors.New("import a verified bootstrap bundle before using a recovery key")
+	ErrRecoveryManifestRead     = errors.New("could not verify the recovery manifest")
+	ErrRecoveryManifestMismatch = errors.New("recovery key or custodian topology differs from the signed recovery manifest")
+)
+
+// RecoveryManifest verifies the write-once bootstrap bundle. Later recovery
+// manifest epochs have the same key and topology (spec §9.4).
+func RecoveryManifest(ctx context.Context, st store.Store) (*pqcrypto.RecoveryKeyManifest, error) {
+	b, err := st.Guard().Bundle(ctx)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, ErrRecoveryManifestMissing
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRecoveryManifestRead, err)
+	}
+	tr, err := pqcrypto.NewTrust(b.Bundle, pqcrypto.HexID(b.Fingerprint))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRecoveryManifestRead, err)
+	}
+	return tr.RecoveryKey(), nil
+}
+
+// VerifyRecoveryKey authorizes the exact public key and topology at a pin or seal boundary.
+func VerifyRecoveryKey(ctx context.Context, st store.Store, k recoveryclient.RecoveryKey) error {
+	m, err := RecoveryManifest(ctx, st)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(m.RecoveryPubkey, k.Public.Bytes()) ||
+		m.Threshold != k.Threshold || m.TotalShares != k.TotalShares {
+		return ErrRecoveryManifestMismatch
+	}
+	return nil
+}
 
 // The lib's pin rows. It does not export the names; TestPinRowNames fails if they drift.
 const (
@@ -96,6 +134,13 @@ func RecordRecoveryKeyFromFile(dir string, settings recoveryclient.Settings) err
 // Every write uses the lock's context and the pin is read back before success.
 // A pin that did not stick is an error, and a recovery.pub it created is removed again.
 func PinRecoveryKey(ctx context.Context, cfg *config.Config, st store.Store, k recoveryclient.RecoveryKey) error {
+	if err := VerifyRecoveryKey(ctx, st, k); err != nil {
+		return err
+	}
+	return pinRecoveryKey(ctx, cfg, st, k)
+}
+
+func pinRecoveryKey(ctx context.Context, cfg *config.Config, st store.Store, k recoveryclient.RecoveryKey) error {
 	dir := cfg.Database.DataDir
 	return withPinLock(ctx, st, func(owned context.Context) error {
 		if pinLocked != nil {

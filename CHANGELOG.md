@@ -13,6 +13,21 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- Recovery key pinning, KyRecovery pairing, and production backup exports and
+  deposits require the exact key and topology authorized by the signed
+  bootstrap bundle.
+
+### Upgrade impact
+
+- Import the verified bootstrap bundle before configuring backups. Existing
+  matching pins work as-is. Backups with a missing bundle or a different key
+  or share topology stop before sealing. The disposable restore drill still runs.
+  See [Backups and disaster recovery](docs/DISASTER-RECOVERY.md).
+
+## ce725260cac75dad271a448ac1de1133a14a739b
+
+### Changes
+
 - Added a browser vault for SSO users. KyGuard stores encrypted user bundles and public
   enrollment drafts. The browser creates and unlocks keys, seals managed credentials,
   and signs requests for checkout, approvals and check-in. The vault receives the

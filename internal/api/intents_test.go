@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 	"net/http"
 	"testing"
 
@@ -61,6 +62,7 @@ func TestPinKeySettlesItsIntent(t *testing.T) {
 		var begun []string
 		api.SetStoreForTest(srv, intentSpy{st, &begun, broken})
 		priv, _ := recoverykey.Generate()
+		pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 		w := adminDo(t, srv, session, "POST", "/api/backup/pin-key", pinBody(priv.Public(), 2, 3))
 		if len(begun) != 1 {
 			t.Fatalf("broken=%v: %d intents begun", broken, len(begun))
@@ -102,6 +104,7 @@ func (p lostAnswerPairer) ClaimPairing(context.Context, string, string, string, 
 // §9.3: a pairing claim whose answer was lost ends outcome_unknown, with its audit record.
 func TestLostPairingClaimEndsOutcomeUnknown(t *testing.T) {
 	srv, st, _ := setupTestServer(t)
+	pqtest.New(t).Import(t, st)
 	session := loginAs(t, srv, st, "alice", "admin")
 	var begun []string
 	api.SetStoreForTest(srv, intentSpy{st, &begun, false})

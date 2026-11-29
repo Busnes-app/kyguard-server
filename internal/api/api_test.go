@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -234,6 +235,7 @@ func TestPairRemoteStoresTheRecoveryKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub := priv.Public()
+	pqtest.WithRecovery(t, pub, 2, 3).Import(t, st)
 	api.SetRecoveryClientForTest(srv, fakePairer{result: recoveryclient.PairingResult{
 		APIToken: "tok_pair",
 		Key:      recoveryclient.RecoveryKey{Public: pub, Threshold: 2, TotalShares: 3},
@@ -369,6 +371,7 @@ func TestExportCapsuleRejectsAnOversizedPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pqtest.WithRecovery(t, key.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backup.Settings(ctx, st.Settings()),
 		recoveryclient.RecoveryKey{Public: key.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
@@ -720,6 +723,7 @@ func TestDepositSealsToThePinnedKeyAndAudits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backup.Settings(ctx, st.Settings()), recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
 	}
@@ -841,6 +845,7 @@ func TestDepositOutlivesTheRequest(t *testing.T) {
 	srv, st, cfg := setupTestServer(t)
 	ctx := context.Background()
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backup.Settings(ctx, st.Settings()), recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
 	}
