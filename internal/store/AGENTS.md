@@ -8,7 +8,7 @@ Owns data models, store interfaces (`UserStore`, `SessionStore`, `GroupStore`, `
 
 ## Local Contracts
 - Restore hold (spec §3.7, §9.4 rule 3). Migration 303 adds `accounts.reconcile_pending`.
-  `HoldRestoredAccounts` consumes `RestoreHoldSetting` and holds every account in one
+  `HoldRestoredAccounts` consumes `RestoreHoldSetting` and holds every managed account in a broker pool in one
   transaction. `Reserve` and `ReserveEnrollment` refuse a new allocation on a held account
   (`ErrReconcilePending`), and so does `PutTx`. Only `Reconciled` lifts the hold, after
   raising the version counter. `PutHistory` stores a reconciled envelope without a lock

@@ -66,8 +66,9 @@ type VaultStore interface {
 	// §3.7). A retry by the same op returns the same version; ErrLocked if another op holds it.
 	// ReserveEnrollment, Reserve and PutTx refuse a held account with ErrReconcilePending.
 	Reserve(ctx context.Context, accountID, op string, reported uint64) (uint64, error)
-	// HoldRestoredAccounts holds every account once, when a restore left RestoreHoldSetting,
-	// and clears the setting in the same transaction. It returns how many it held.
+	// HoldRestoredAccounts holds every managed account in a broker pool once, when a restore
+	// left RestoreHoldSetting, and clears the setting in the same transaction. It returns how
+	// many it held.
 	HoldRestoredAccounts(ctx context.Context) (int64, error)
 	// PutHistory stores a verified envelope the broker reconciles, outside any lock, and
 	// raises the version counter to its version. The same bytes again are a no-op; another
@@ -348,7 +349,7 @@ func (v vaultStore) notHeld(ctx context.Context, q interface {
 }
 
 // RestoreHoldSetting is the server setting a restore writes; the next start holds every
-// account until its broker reconciles it.
+// managed account in a broker pool until its broker reconciles it.
 const RestoreHoldSetting = "broker_reconcile_pending"
 
 func (v vaultStore) HoldRestoredAccounts(ctx context.Context) (int64, error) {
@@ -361,7 +362,8 @@ func (v vaultStore) HoldRestoredAccounts(ctx context.Context) (int64, error) {
 		if gone, err := res.RowsAffected(); err != nil || gone == 0 {
 			return err
 		}
-		res, err = tx.ExecContext(ctx, `UPDATE accounts SET reconcile_pending = 1`)
+		// Only a broker reconciles, and only the managed accounts of its pool.
+		res, err = tx.ExecContext(ctx, `UPDATE accounts SET reconcile_pending = 1 WHERE account_kind = 'managed' AND pool_id IS NOT NULL`)
 		if err != nil {
 			return err
 		}

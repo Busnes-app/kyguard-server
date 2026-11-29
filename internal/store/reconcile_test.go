@@ -7,18 +7,30 @@ import (
 	"time"
 )
 
-// A restore holds every account once: no new version, enrollment or transaction until its
-// broker has reconciled it, and Reconciled raises the counter before lifting the hold.
+// A restore holds each managed account in a broker pool once, and no vault-only account,
+// which no broker reconciles: no new version, enrollment or transaction until its broker has
+// reconciled it, and Reconciled raises the counter before lifting the hold.
 func TestARestoreHoldsAccountsUntilReconciled(t *testing.T) {
-	s, _ := guardStoreFor(t)
+	s, g := guardStoreFor(t)
 	v, acct := s.Vault(), "ac"
 	ctx := context.Background()
+	if err := g.CreatePool(ctx, &BrokerPool{ID: "pool", Name: "pool", CreatedAt: time.Now().UTC()}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := v.CreateAsset(ctx, &Asset{ID: "as", Name: "host"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.CreateAccount(ctx, &Account{ID: acct, AssetID: "as", Name: "svc", AccountKind: "managed"}); err != nil {
+	if err := v.CreateAccount(ctx, &Account{ID: acct, AssetID: "as", Name: "svc", AccountKind: "managed", PoolID: "pool"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := v.CreateAccount(ctx, &Account{ID: "vault-only", AssetID: "as", Name: "shared", AccountKind: "vaulted"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if a, err := v.GetAccount(ctx, "vault-only"); err != nil || a.ReconcilePending {
+			t.Errorf("vault-only account held: %+v, %v", a, err)
+		}
+	}()
 	if n, err := v.HoldRestoredAccounts(ctx); err != nil || n != 0 {
 		t.Fatalf("without a restore: %d, %v", n, err)
 	}

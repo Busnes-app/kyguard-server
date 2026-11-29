@@ -16,7 +16,7 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 - Recovery key pinning, KyRecovery pairing, and production backup exports and
   deposits require the exact key and topology authorized by the signed
   bootstrap bundle.
-- After a restore, every account is held until its broker reconnects. The broker
+- After a restore, every managed account is held until its broker reconnects. The broker
   uploads the policies and receipt chains the capsule is missing; the Control
   Plane takes only what verifies and never reuses a secret version.
 

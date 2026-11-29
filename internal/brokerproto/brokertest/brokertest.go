@@ -227,7 +227,7 @@ func (c *CP) Snapshot() string {
 }
 
 // Restore restarts the Control Plane on a snapshot as a restore leaves it: the same CA and
-// bundle, the database as of the snapshot, and every account held until its broker
+// bundle, the database as of the snapshot, and every managed account held until its broker
 // reconciles it (spec §9.4 rule 3). Brokers must Dial again.
 func (c *CP) Restore(snapshot string) {
 	c.T.Helper()

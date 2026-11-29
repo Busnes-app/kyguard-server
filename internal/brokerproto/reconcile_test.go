@@ -2,6 +2,7 @@ package brokerproto_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -228,4 +229,52 @@ func TestManifestUploadRestoresPoliciesAndDescriptors(t *testing.T) {
 func (f *vaultFixture) lock() string {
 	op, _, _ := f.cp.Store.Vault().Lock(context.Background(), string(f.acct()))
 	return op
+}
+
+// failDescriptors is a store whose descriptor writes fail.
+type failDescriptors struct{ store.Store }
+
+func (s failDescriptors) Vault() store.VaultStore { return failDescriptorVault{s.Store.Vault()} }
+
+type failDescriptorVault struct{ store.VaultStore }
+
+func (failDescriptorVault) PutTargetDescriptor(context.Context, string, string, []byte) error {
+	return errors.New("disk full")
+}
+
+// A descriptor that fails to store leaves its policy unaccepted, so the broker's next upload
+// sends both again (PR Reviewer Guide "Incomplete Recovery" on #38).
+func TestAFailedDescriptorLeavesItsPolicyForTheNextUpload(t *testing.T) {
+	f := newVault(t)
+	ctx := context.Background()
+	desc2, dg2 := f.cp.Dep.SSHTarget(t, f.acct(), pqtest.UUID(), "db2.example.test", 22, "svc", pqcrypto.HexID(strings.Repeat("cd", 32)))
+	p2 := *f.pol
+	p2.Signatures, p2.Epoch, p2.TargetDescriptorDigest = nil, 2, dg2
+	req := brokerproto.ManifestsRequest{Manifests: []pqcrypto.B64{f.cp.Dep.Signed(t, &p2)}, Descriptors: []pqcrypto.B64{desc2}}
+	epoch := func() pqcrypto.Counter {
+		var e pqcrypto.Counter
+		if err := f.cp.L.Trust.View(ctx, func(tr *pqcrypto.Trust) error {
+			p, _ := tr.Policy(f.acct())
+			e = p.Epoch
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	real := f.cp.L.Store
+	f.cp.L.Store = failDescriptors{real}
+	if err := f.call(brokerproto.MsgManifests, req, nil); err == nil {
+		t.Fatal("accepted with the descriptor unstored")
+	}
+	f.cp.L.Store = real
+	if e := epoch(); e != 1 {
+		t.Fatalf("policy epoch %s accepted without its descriptor", e)
+	}
+	if err := f.call(brokerproto.MsgManifests, req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.cp.Store.Vault().TargetDescriptor(ctx, string(dg2)); err != nil || epoch() != 2 {
+		t.Fatalf("after the retry: epoch %s, descriptor %v", epoch(), err)
+	}
 }

@@ -145,7 +145,7 @@ Restored 4 files from capsule cap-KyGuard-1788605720094118543
   recovery key: 886ff52c...
   payload hash: 8a053985...
 Scheduled deposits are OFF in the restored copy. Turn them back on in Backup & recovery once this server is the one in service.
-Every account is held at the first start until its broker reconnects and uploads what the capsule is missing.
+Every managed account is held at the first start until its broker reconnects and uploads what the capsule is missing.
 ```
 
 **Check it against KyRecovery's record.** The capsule ID and `created` must match the

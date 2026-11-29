@@ -582,7 +582,7 @@ Numbered separately: these came from the parallel crypto stack.
 ## Restore and broker reconciliation (§3.7, §9.4)
 
 219. §3.7, §9.4 rule 3 (restore hold). `kyguard-server restore` writes
-     `broker_reconcile_pending`. The next start holds every account in one transaction,
+     `broker_reconcile_pending`. The next start holds every managed account in a broker pool in one transaction,
      so a capsule from any earlier build is held too. A held account gets no version
      reservation, enrollment or relayed transaction until its broker sends the last
      `reconcile` request for it. That request raises the version counter to the

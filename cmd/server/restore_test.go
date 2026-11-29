@@ -168,7 +168,7 @@ INSERT INTO sessions VALUES ('a', 'u1'), ('b', 'u2');`); err != nil {
 	if err := restore(path, target, "busnes_app", shares, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, said := range []string{"Scheduled deposits are OFF", "Sessions deleted from the restored copy: 2", "Replica configuration record removed", "Every account is held"} {
+	for _, said := range []string{"Scheduled deposits are OFF", "Sessions deleted from the restored copy: 2", "Replica configuration record removed", "Every managed account is held"} {
 		if !strings.Contains(out.String(), said) {
 			t.Fatalf("restore does not say %q: %s", said, out.String())
 		}
@@ -182,7 +182,7 @@ INSERT INTO sessions VALUES ('a', 'u1'), ('b', 'u2');`); err != nil {
 	if err := db.QueryRow(`SELECT value FROM server_settings WHERE key = 'backup_interval_sec'`).Scan(&v); err != nil || v != "0" {
 		t.Fatalf("backup_interval_sec = %q, %v; want 0", v, err)
 	}
-	// The first start holds every account until its broker has reconciled it.
+	// The first start holds every managed account until its broker has reconciled it.
 	if err := db.QueryRow(`SELECT value FROM server_settings WHERE key = ?`, store.RestoreHoldSetting).Scan(&v); err != nil || v != "1" {
 		t.Fatalf("%s = %q, %v; want 1", store.RestoreHoldSetting, v, err)
 	}
