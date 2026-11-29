@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,8 +25,50 @@ import (
 	"github.com/Busnes-app/kyguard-server/internal/backup"
 	"github.com/Busnes-app/kyguard-server/internal/brokerproto"
 	"github.com/Busnes-app/kyguard-server/internal/config"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 	"github.com/Busnes-app/kyguard-server/internal/store"
 )
+
+func TestExportCapsuleRejectsUnapprovedPin(t *testing.T) {
+	const exportPathEnv = "KYGUARD_TEST_CAPSULE_EXPORT_PATH"
+	if path := os.Getenv(exportPathEnv); path != "" {
+		runExportCapsule([]string{"-out", path})
+		return
+	}
+	for _, name := range []string{"different key", "different topology"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("KY_DATA_DIR", t.TempDir())
+			t.Setenv("KY_DB_DRIVER", "sqlite")
+			t.Setenv("KY_DB_DSN", "")
+			t.Setenv("KY_ENCRYPTION_KEY", strings.Repeat("cd", 32))
+			cfg, err := config.LoadFromEnv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := openStore(t, cfg)
+			d := pqtest.New(t)
+			d.Import(t, st)
+			key := recoveryclient.RecoveryKey{Public: d.Recovery.Public(), Threshold: 2, TotalShares: 3}
+			if name == "different key" {
+				key.Public = pqtest.New(t).Recovery.Public()
+			} else {
+				key.TotalShares = 4
+			}
+			if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, backup.Settings(context.Background(), st.Settings()), key); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "unapproved.kycap")
+			cmd := exec.Command(os.Args[0], "-test.run=^TestExportCapsuleRejectsUnapprovedPin$")
+			cmd.Env = append(os.Environ(), exportPathEnv+"="+path)
+			if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), backup.ErrRecoveryManifestMismatch.Error()) {
+				t.Fatalf("export result = %v, output = %s", err, out)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("export wrote a capsule: %v", err)
+			}
+		})
+	}
+}
 
 func sealFixture(t *testing.T, service string) (string, []string) {
 	t.Helper()

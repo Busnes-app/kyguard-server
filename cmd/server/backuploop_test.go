@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -168,6 +169,7 @@ func TestBackupLoopInterruptsAScheduledDepositOnCancel(t *testing.T) {
 	defer st.Close()
 	settings := backup.Settings(context.Background(), st.Settings())
 	priv, _ := recoverykey.Generate()
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(dir, settings, recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
 	}

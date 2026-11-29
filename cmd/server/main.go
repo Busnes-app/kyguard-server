@@ -455,6 +455,9 @@ func runExportCapsule(args []string) {
 	if err != nil {
 		log.Fatalf("Recovery key: %v", err)
 	}
+	if err := backup.VerifyRecoveryKey(ctx, st, key); err != nil {
+		log.Fatalf("Recovery key: %v", err)
+	}
 	raw, m, err := recoveryclient.Seal(collectFiles(ctx, cfg, st), key)
 	if err != nil {
 		log.Fatalf("Seal: %v", err)

@@ -36,6 +36,12 @@ schedule, pairing with Unpair, and pinning the key by hand.
 
 ### Two ways to get a key
 
+Import the deployment's verified bootstrap bundle before setting up backups. Its signed
+recovery manifest authorizes the ceremony's public key and exact threshold and total shares.
+Pairing, manual pinning, exports and deposits require that match. On upgrade, an existing
+matching pin works as-is. If the values differ, compare the pin, bundle and ceremony records
+before proceeding. The restore drill still uses a disposable kit.
+
 - **Pair with KyRecovery.** Its dashboard issues a six-digit code; entering it here hands this
   server the suite public key and a deposit credential. The key is pinned once and never
   replaced: a later pairing that returns a different key is refused.
@@ -44,12 +50,9 @@ schedule, pairing with Unpair, and pinning the key by hand.
 
 ### Why TLS matters here
 
-The capsule is sealed, so a copy of it is worthless to an eavesdropper. What the wire does
-carry is the suite public key at pairing (trust on first use), the deposit credential, and
-each receipt. A man in the middle at pairing could substitute a key whose shares they hold,
-so pairing over plain HTTP is refused outright, and a pairing across your own network should
-be checked: compare the key ID on the screen with the ceremony card, or pin the key by hand
-and skip the question.
+HTTPS protects the one-time pairing code, deposit credential and receipts. Pin the
+bootstrap fingerprint through the Custodians' independent channel. The signed manifest
+authenticates the recovery key that KyRecovery returns.
 
 ### One run, every destination
 

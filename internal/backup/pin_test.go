@@ -131,7 +131,7 @@ func TestConcurrentPinsOnReplicasPinOneKey(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				p.err = backup.PinRecoveryKey(context.Background(), p.cfg, p.st, p.key)
+				p.err = backup.PinWithoutManifestForTest(context.Background(), p.cfg, p.st, p.key)
 			}()
 		}
 		close(start)
@@ -194,7 +194,7 @@ AND l.objid::bigint = (hashtext(current_schema() || ':recovery-pin')::bigint + 4
 		})
 	})()
 	key := newKey(t, 2, 3)
-	if err := backup.PinRecoveryKey(context.Background(), cfg, st, key); !errors.Is(err, backup.ErrPinOwnershipLost) {
+	if err := backup.PinWithoutManifestForTest(context.Background(), cfg, st, key); !errors.Is(err, backup.ErrPinOwnershipLost) {
 		t.Fatalf("pin across a lost lock: %v, want ErrPinOwnershipLost", err)
 	}
 	s := backup.Settings(context.Background(), st.Settings())
@@ -207,7 +207,7 @@ AND l.objid::bigint = (hashtext(current_schema() || ':recovery-pin')::bigint + 4
 		t.Errorf("recovery.pub written across a lost lock: %v", err)
 	}
 	other := newKey(t, 3, 5)
-	if err := backup.PinRecoveryKey(context.Background(), cfg, st, other); err != nil {
+	if err := backup.PinWithoutManifestForTest(context.Background(), cfg, st, other); err != nil {
 		t.Fatalf("the next pin: %v", err)
 	}
 	assertPinned(t, st, other, cfg.Database.DataDir)
@@ -254,12 +254,12 @@ AND l.objid::bigint = (hashtext(current_schema() || ':recovery-pin')::bigint + 4
 			if err != nil || n != 1 {
 				t.Fatalf("terminate stale owner's lock: n=%d err=%v", n, err)
 			}
-			if err := backup.PinRecoveryKey(context.Background(), cfgB, stB, b); err != nil {
+			if err := backup.PinWithoutManifestForTest(context.Background(), cfgB, stB, b); err != nil {
 				t.Fatalf("new owner pin: %v", err)
 			}
 		})
 	}}
-	err = backup.PinRecoveryKey(context.Background(), cfg, pinReadStore{st, settings}, a)
+	err = backup.PinWithoutManifestForTest(context.Background(), cfg, pinReadStore{st, settings}, a)
 	if err == nil {
 		t.Fatal("stale owner overwrote a key another replica successfully pinned")
 	}
@@ -276,13 +276,13 @@ AND l.objid::bigint = (hashtext(current_schema() || ':recovery-pin')::bigint + 4
 func TestPinnedTopologyCannotChange(t *testing.T) {
 	cfg, st := postgresInstance(t)
 	k := newKey(t, 2, 3)
-	if err := backup.PinRecoveryKey(context.Background(), cfg, st, k); err != nil {
+	if err := backup.PinWithoutManifestForTest(context.Background(), cfg, st, k); err != nil {
 		t.Fatal(err)
 	}
 	cfgB, stB := replica(t, cfg)
 	changed := k
 	changed.Threshold, changed.TotalShares = 3, 5
-	if err := backup.PinRecoveryKey(context.Background(), cfgB, stB, changed); !errors.Is(err, recoveryclient.ErrKeyMismatch) {
+	if err := backup.PinWithoutManifestForTest(context.Background(), cfgB, stB, changed); !errors.Is(err, recoveryclient.ErrKeyMismatch) {
 		t.Fatalf("changed pinned topology: %v", err)
 	}
 	assertPinned(t, st, k, cfg.Database.DataDir)
@@ -305,7 +305,7 @@ func TestSyncBackfillRacesAPin(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		pinErr = backup.PinRecoveryKey(context.Background(), cfgB, stB, newKey(t, 3, 5))
+		pinErr = backup.PinWithoutManifestForTest(context.Background(), cfgB, stB, newKey(t, 3, 5))
 	}()
 	close(start)
 	wg.Wait()
@@ -323,7 +323,7 @@ func TestSyncBackfillRacesAPin(t *testing.T) {
 func TestConcurrentMaterializationAgrees(t *testing.T) {
 	cfg, st := postgresInstance(t)
 	key := newKey(t, 2, 3)
-	if err := backup.PinRecoveryKey(context.Background(), cfg, st, key); err != nil {
+	if err := backup.PinWithoutManifestForTest(context.Background(), cfg, st, key); err != nil {
 		t.Fatal(err)
 	}
 	var dirs []string
@@ -404,7 +404,7 @@ func TestUnavailablePinIsReportedNotGuessed(t *testing.T) {
 func TestSyncRewritesAStaleRecordFromThePinnedFile(t *testing.T) {
 	cfg, st := postgresInstance(t)
 	key := newKey(t, 2, 3)
-	if err := backup.PinRecoveryKey(context.Background(), cfg, st, key); err != nil {
+	if err := backup.PinWithoutManifestForTest(context.Background(), cfg, st, key); err != nil {
 		t.Fatal(err)
 	}
 	s := backup.Settings(context.Background(), st.Settings())

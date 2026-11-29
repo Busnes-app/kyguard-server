@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -60,6 +61,7 @@ func pairedInstance(t *testing.T) (*config.Config, store.Store, recoveryclient.R
 	if err != nil {
 		t.Fatal(err)
 	}
+	pqtest.WithRecovery(t, priv.Public(), 2, 3).Import(t, st)
 	if err := recoveryclient.StoreRecoveryKey(cfg.Database.DataDir, settings, recoveryclient.RecoveryKey{Public: priv.Public(), Threshold: 2, TotalShares: 3}); err != nil {
 		t.Fatal(err)
 	}

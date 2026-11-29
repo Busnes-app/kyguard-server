@@ -72,6 +72,15 @@ func run(ctx context.Context, cfg *config.Config, rc recoveryclient.RunConfig, s
 	}
 	prev, prevErr := settings.Get(lastAttemptKey)
 	res, err := recoveryclient.Run(ctx, rc, settings, func() (recoveryclient.Payload, error) {
+		// Run has loaded the key from the same write-once pin. Check it here so
+		// rejected scheduled runs still stamp their attempt and skip the snapshot.
+		key, err := recoveryclient.LoadRecoveryKey(rc.DataDir, settings)
+		if err != nil {
+			return recoveryclient.Payload{}, err
+		}
+		if err := VerifyRecoveryKey(ctx, st, key); err != nil {
+			return recoveryclient.Payload{}, err
+		}
 		payload, err := Collect(ctx, cfg, st, rc.AppVersion)
 		if err == nil && recoveryclient.HasPairing(settings) {
 			*intent, err = st.Intents().Begin(context.WithoutCancel(ctx), "deposit", rc.AppName)

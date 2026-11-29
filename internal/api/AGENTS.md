@@ -82,6 +82,9 @@ Owns HTTP routing, request parsing, session cookie validation, CORS headers, and
 - The incompatible `/api/sso/kysignon/sync` webhook and its CSRF exemption are removed. Directory synchronization uses the existing KyIdentity SCIM connector at `/scim/v2`; sign-in and back-channel logout retain their routes.
 - `handleSSOLogin`/`handleSSOCallback` serve both providers (`kysignon`, `oidc`). The callback refuses a stale `auth_time` (`CheckFresh`), finds the account by `(issuer, subject)` (`ssoAccount`), adopts a matching SCIM row, provisions otherwise; a username collision is 409 and a disabled account 403. It then writes `IdentityClaims.LocalRole()` (per-app `roles` only) with `UpdateUserRole` (role alone, so a concurrent SCIM profile edit stays; it revokes the other sessions in the same transaction) before issuing the session, which records the issuer.
 - Capsule export, restore drill and deposit extend their write deadline to `depositWriteBudget`; the listener's 15 s `WriteTimeout` is for JSON replies.
+- Recovery pairing, key pinning, export and deposit surface the manifest gate in
+  [backup](../backup/AGENTS.md). Missing bundle returns 412, a key or topology mismatch
+  returns 409, and a failed authority read or verification returns 503.
 - API request bodies are capped at 1 MiB and all responses receive baseline CSP, anti-framing, MIME-sniffing, and referrer-policy headers.
 - `GET /api/settings` tiers its payload: public fields for the login screen, `db_driver`/`scim_enabled` for any session, and `extra_settings` for admins only; KyRecovery tokens are omitted in both sealed and legacy plaintext forms, dropped by the `kyrecovery_token` key prefix rather than by literal key name, and `replica_config_fingerprint` is dropped too.
 

@@ -124,10 +124,10 @@ contradicts itself. Each names its section. The most secure reading wins.
    pairing tokens not yet consumed. Consumed tokens stay as the record of which broker each one
    paired. The CLI-code and pairing-token tables are cleared when present, so a capsule from
    before either feature restores too.
-19f. §9.4 (seal gate). The gate compares the pinned key and topology against the verified
-   `RecoveryKeyManifest`. That verifier is on the trust stack (#4), which is not joined to this
-   stack, so the gate is not built here. Built fail-closed in this stack, it would refuse every
-   pin and backup; built fail-open, it would be a hole if merged alone. It is a join task.
+19f. §9.4 (seal gate). Verify the imported bundle against its stored fingerprint and compare
+   the offered or pinned key bytes and exact topology with its `RecoveryKeyManifest`.
+   Subsequent verified manifests keep these fields frozen, so this check needs only the
+   write-once bundle. A pairing without that authority stops before spending the code.
 19g. §7.6 (CLI login). The login takes `cli_port` (1024–65535) and an S256 `cli_challenge`,
    held in a state-bound cookie for the callback. The callback issues no browser session; the
    code goes only to `http://127.0.0.1:<port>/cb`. A code is spent by its first redemption

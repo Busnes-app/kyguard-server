@@ -96,6 +96,9 @@ const errNotRecorded = "The action's audit record could not be written; it is ke
 
 // pinErrorStatus maps a failed backup.PinRecoveryKey to its answer.
 func pinErrorStatus(err error) (int, string) {
+	if code, msg := manifestErrorStatus(err); code != 0 {
+		return code, msg
+	}
 	switch {
 	case errors.Is(err, fs.ErrExist):
 		return http.StatusConflict, "Already pinned to a different recovery key"
@@ -105,6 +108,18 @@ func pinErrorStatus(err error) (int, string) {
 		return http.StatusServiceUnavailable, err.Error()
 	}
 	return http.StatusInternalServerError, "Failed to save recovery key"
+}
+
+func manifestErrorStatus(err error) (int, string) {
+	switch {
+	case errors.Is(err, backup.ErrRecoveryManifestMissing):
+		return http.StatusPreconditionFailed, backup.ErrRecoveryManifestMissing.Error()
+	case errors.Is(err, backup.ErrRecoveryManifestMismatch):
+		return http.StatusConflict, backup.ErrRecoveryManifestMismatch.Error()
+	case errors.Is(err, backup.ErrRecoveryManifestRead):
+		return http.StatusServiceUnavailable, backup.ErrRecoveryManifestRead.Error()
+	}
+	return 0, ""
 }
 
 // syncRecoveryKey writes this replica's missing recovery.pub from the shared pin and returns
@@ -194,6 +209,11 @@ func (s *Server) handleExportCapsule(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, "Failed to load recovery key")
 		return
 	}
+	if err := backup.VerifyRecoveryKey(ctx, s.store, key); err != nil {
+		code, msg := manifestErrorStatus(err)
+		s.writeError(w, code, msg)
+		return
+	}
 	payload, err := backup.Collect(ctx, s.config, s.store, appVersion)
 	if errors.Is(err, backup.ErrNoDatabaseSnapshot) {
 		s.writeError(w, http.StatusPreconditionFailed, err.Error())
@@ -265,6 +285,12 @@ func (s *Server) handlePairRemoteRecovery(w http.ResponseWriter, r *http.Request
 		s.writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	// Check bootstrapping before consuming a one-time code at KyRecovery.
+	if _, err := backup.RecoveryManifest(r.Context(), s.store); err != nil {
+		code, msg := manifestErrorStatus(err)
+		s.writeError(w, code, msg)
+		return
+	}
 
 	// Pairing is write-once: the pin, the stored pairing and the audit row must all land even
 	// if the admin's connection drops mid-claim. The actor is resolved while it is still live.
@@ -301,7 +327,7 @@ func (s *Server) handlePairRemoteRecovery(w http.ResponseWriter, r *http.Request
 	}
 	if err := backup.PinRecoveryKey(ctx, s.config, s.store, result.Key); err != nil {
 		code, msg := pinErrorStatus(err)
-		if code == http.StatusConflict {
+		if code == http.StatusConflict && !errors.Is(err, backup.ErrRecoveryManifestMismatch) {
 			msg = "Already paired to a different recovery key"
 		}
 		failed(store.IntentFailed, code, msg, "error=key pin: "+err.Error())
@@ -372,6 +398,10 @@ func (s *Server) handleRunBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if code, msg := manifestErrorStatus(err); code != 0 {
+			s.writeError(w, code, msg)
+			return
+		}
 		switch {
 		case errors.Is(err, backup.ErrInterrupted):
 			s.writeError(w, http.StatusServiceUnavailable, "The server is shutting down; the backup did not finish")
