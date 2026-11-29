@@ -216,7 +216,7 @@ func TestPostgresBackupRestoreDrill(t *testing.T) {
 		t.Fatalf("migrated rows %v", report.Rows)
 	}
 
-	skip := map[string]string{"sessions": "", "server_settings": "key NOT IN ('backup_interval_sec', 'replica_config_fingerprint')"}
+	skip := map[string]string{"sessions": "", "server_settings": "key NOT IN ('backup_interval_sec', 'replica_config_fingerprint', '" + store.RestoreHoldSetting + "')"}
 	before, after := tableTexts(t, cfg.Database.DSN, skip), tableTexts(t, dest.DSN, skip)
 	for table, text := range before {
 		if after[table] != text {
@@ -254,6 +254,15 @@ func TestPostgresBackupRestoreDrill(t *testing.T) {
 	}
 	if _, err := restoredSt.Sessions().GetSession(ctx, "live-session"); err == nil {
 		t.Fatal("a session minted before the capsule survived the restore")
+	}
+	// The broker hold crosses migrate-postgres, and the first start consumes it.
+	if v, err := restoredSt.Settings().GetSetting(ctx, store.RestoreHoldSetting); err != nil || v != "1" {
+		t.Fatalf("restore hold after migration: %q, %v", v, err)
+	}
+	_, err = restoredSt.Vault().HoldRestoredAccounts(ctx)
+	must(err)
+	if v, _ := restoredSt.Settings().GetSetting(ctx, store.RestoreHoldSetting); v != "" {
+		t.Fatalf("restore hold left after the first start: %q", v)
 	}
 	restoredCfg.Captcha.Provider = "none" // the login check here is the password and code, not the puzzle
 	srv := api.NewServer(&restoredCfg, restoredSt)
