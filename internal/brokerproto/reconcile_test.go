@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Busnes-app/kyguard-server/internal/brokerproto"
 	"github.com/Busnes-app/kyguard-server/internal/pqcrypto"
@@ -276,5 +277,53 @@ func TestAFailedDescriptorLeavesItsPolicyForTheNextUpload(t *testing.T) {
 	}
 	if _, err := f.cp.Store.Vault().TargetDescriptor(ctx, string(dg2)); err != nil || epoch() != 2 {
 		t.Fatalf("after the retry: epoch %s, descriptor %v", epoch(), err)
+	}
+}
+
+// A broker restores managed policies only for its own pool's accounts and only with their
+// descriptors: another pool's policy, or one whose descriptor it cannot supply, waits for
+// the broker that can (security review of #38, "Require the descriptor").
+func TestAnotherPoolsPolicyWaitsForItsOwnBroker(t *testing.T) {
+	f := newVault(t)
+	ctx := context.Background()
+	pool2, acct2, asset2 := pqtest.UUID(), pqtest.UUID(), pqtest.UUID()
+	if err := f.cp.Store.Guard().CreatePool(ctx, &store.BrokerPool{ID: string(pool2), Name: "pool2", CreatedAt: time.Now().UTC()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.cp.Store.Vault().CreateAsset(ctx, &store.Asset{ID: string(asset2), Name: "host2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.cp.Store.Vault().CreateAccount(ctx, &store.Account{ID: string(acct2), AssetID: string(asset2), Name: "svc", AccountKind: pqcrypto.KindManaged, PoolID: string(pool2)}); err != nil {
+		t.Fatal(err)
+	}
+	d1, dg1 := f.cp.Dep.SSHTarget(t, acct2, asset2, "db1.example.test", 22, "svc", pqcrypto.HexID(strings.Repeat("ab", 32)))
+	if err := f.cp.Store.Vault().PutTargetDescriptor(ctx, string(dg1), string(acct2), d1); err != nil {
+		t.Fatal(err)
+	}
+	f.cp.Submit(f.cp.Dep.Signed(t, f.cp.Dep.ManagedPolicy(acct2, pool2, 1, dg1)))
+	epoch := func(acct pqcrypto.UUID) pqcrypto.Counter {
+		var e pqcrypto.Counter
+		f.cp.L.Trust.View(ctx, func(tr *pqcrypto.Trust) error {
+			p, _ := tr.Policy(acct)
+			e = p.Epoch
+			return nil
+		})
+		return e
+	}
+
+	other, otherDg := f.cp.Dep.SSHTarget(t, acct2, asset2, "db2.example.test", 22, "svc", pqcrypto.HexID(strings.Repeat("cd", 32)))
+	p2 := f.cp.Dep.ManagedPolicy(acct2, pool2, 2, otherDg)
+	_, ownDg := f.cp.Dep.SSHTarget(t, f.acct(), pqtest.UUID(), "db3.example.test", 22, "svc", pqcrypto.HexID(strings.Repeat("ef", 32)))
+	own := *f.pol
+	own.Signatures, own.Epoch, own.TargetDescriptorDigest = nil, 2, ownDg
+	req := brokerproto.ManifestsRequest{Manifests: []pqcrypto.B64{f.cp.Dep.Signed(t, p2), f.cp.Dep.Signed(t, &own)}, Descriptors: []pqcrypto.B64{other}}
+	if err := f.call(brokerproto.MsgManifests, req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e2, e1 := epoch(acct2), epoch(f.acct()); e2 != 1 || e1 != 1 {
+		t.Fatalf("accepted without the owning broker or the descriptor: other pool epoch %s, own epoch %s", e2, e1)
+	}
+	if _, err := f.cp.Store.Vault().TargetDescriptor(ctx, string(otherDg)); err == nil {
+		t.Fatal("stored another pool's descriptor")
 	}
 }

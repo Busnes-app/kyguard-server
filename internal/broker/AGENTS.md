@@ -45,13 +45,15 @@ the wire and TLS are `internal/brokerproto`'s.
 - Reconciliation (`sync.go`, §3.7). An older epoch the Control Plane lists before a newer
   one is history and is skipped. One listed after a newer one is a rollback and is alerted.
   Before the account pages, the broker uploads every manifest above the Control Plane's
-  newest epoch for its scope, with the descriptors its policies pin, then reads that page
-  again. A refused upload is alerted and sync goes on. An account is reconciled when the
-  Control Plane holds it (`AccountState.Reconcile`), returns a chain that is a strict prefix
-  of the broker's (`errBehind`, alerted), or has a version counter below the broker's. The
-  upload holds those prefix chains plus every chain above its current version that it did
-  not return, never a diverging one. The last `reconcile` request is `Done` and lifts the
-  hold.
+  newest epoch for its scope, then reads that page again. A managed policy goes only with
+  its descriptor, so another pool's policy is left to that pool's broker. A refused upload
+  is alerted and sync goes on. The upload set (`withPending`) is the chain copy with an
+  unacknowledged run's or enrollment's receipts merged in. It takes every chain the Control
+  Plane returned as a strict prefix (`errBehind`, alerted), every chain above its current
+  version it did not return, and every chain those pending receipts extend, never a
+  diverging one. The broker reconciles when that set is not empty, when the Control Plane
+  holds the account (`AccountState.Reconcile`), or when its version counter is below the
+  broker's. The last `reconcile` request is `Done` and lifts the hold.
 - Scheduler (`schedule.go`, §3.4, §4.4): `Tick` evaluates each account's signed schedule by
   the broker's clock and runs only the latest outstanding occurrence (due in the past and
   after the floor `max(last consumed due, policy persisted at, current commit)`). An

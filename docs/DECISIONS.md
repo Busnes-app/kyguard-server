@@ -589,17 +589,21 @@ Numbered separately: these came from the parallel crypto stack.
      broker's high-water mark before the hold lifts.
 220. §3.7 (what the broker uploads). The broker uploads a chain only when the Control
      Plane returned it as a strict prefix of the broker's copy, or omitted it and it is
-     above the current version. A diverging chain is alerted and never uploaded. The
+     above the current version, counting the receipts of a run or enrollment the Control
+     Plane has not acknowledged. A diverging chain is alerted and never uploaded. The
      Control Plane verifies an uploaded chain as history and appends only receipts
      beyond what it holds. It completes them per operation as `receipts` does, so the
      current envelope, run states and lock releases come from the receipts alone.
-     Reconciliation runs whenever the Control Plane is behind, held or not. A database
-     restored outside `kyguard-server restore` is not held but still catches up.
+     Reconciliation runs whenever such a chain exists or the Control Plane is held or
+     behind on versions. A database restored outside `kyguard-server restore` is not held
+     but still catches up. An aborted chain above the current version is uploaded again
+     on each connect; the Control Plane finds it stored and changes nothing.
 221. §3.7 (manifest rollback alerts). The Control Plane lists each scope's epochs in
      rising order. An older epoch listed before a newer one is history and raises no
      alert. One listed after a newer one is a rollback and is alerted. A Control Plane
-     whose newest epoch trails the broker's is alerted once and sent what it lacks,
-     with the descriptors those policies pin.
+     whose newest epoch trails the broker's is alerted once and sent what it lacks. A
+     managed policy goes in only from its own pool's broker, with its descriptor stored
+     first, so no account is left with a policy whose descriptor is missing.
 222. §4.1 (no reconcile-only admission, owner decision 2026-11-28). Brokers exist only
      through pairing, which needs a one-time secret, so the Control Plane admits only a
      broker it holds a pairing record for. A broker paired after the capsule is refused

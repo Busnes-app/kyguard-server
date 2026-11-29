@@ -227,9 +227,10 @@ func (c *CP) Snapshot() string {
 }
 
 // Restore restarts the Control Plane on a snapshot as a restore leaves it: the same CA and
-// bundle, the database as of the snapshot, and every managed account held until its broker
-// reconciles it (spec §9.4 rule 3). Brokers must Dial again.
-func (c *CP) Restore(snapshot string) {
+// bundle and the database as of the snapshot. With held, as `kyguard-server restore` leaves
+// it, every managed account is held until its broker reconciles it (spec §9.4 rule 3);
+// without, as a database restored by hand. Brokers must Dial again.
+func (c *CP) Restore(snapshot string, held bool) {
 	c.T.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, config.DatabaseConfig{Driver: "sqlite", DSN: snapshot, AuditKey: testdb.AuditKey})
@@ -237,11 +238,13 @@ func (c *CP) Restore(snapshot string) {
 		c.T.Fatal(err)
 	}
 	c.T.Cleanup(func() { st.Close() })
-	if err := st.Settings().SetSetting(ctx, store.RestoreHoldSetting, "1"); err != nil {
-		c.T.Fatal(err)
-	}
-	if _, err := st.Vault().HoldRestoredAccounts(ctx); err != nil {
-		c.T.Fatal(err)
+	if held {
+		if err := st.Settings().SetSetting(ctx, store.RestoreHoldSetting, "1"); err != nil {
+			c.T.Fatal(err)
+		}
+		if _, err := st.Vault().HoldRestoredAccounts(ctx); err != nil {
+			c.T.Fatal(err)
+		}
 	}
 	c.L.CloseAll()
 	c.Srv.Close()

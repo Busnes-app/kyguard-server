@@ -3,7 +3,6 @@ package broker
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -108,6 +107,9 @@ func (m *Machine) uploadManifests(ctx context.Context, listed map[manifestKey]pq
 		var desc []byte
 		if p, ok := rec.Manifest.(*pqcrypto.PolicyManifest); ok {
 			desc = m.J.Descriptor(p.TargetDescriptorDigest)
+			if desc == nil && p.AccountKind == pqcrypto.KindManaged {
+				continue // another pool's, which its own broker restores with the descriptor
+			}
 		}
 		size := encodedLen(rec.Canonical) + encodedLen(desc)
 		if size > budget && len(req.Manifests) > 0 {
@@ -140,7 +142,6 @@ func encodedLen(b []byte) int { return (len(b)+2)/3*4 + 8 }
 // cpView is what one account's sync showed of the Control Plane's copy.
 type cpView struct {
 	held             bool                         // a restore holds the account until it is reconciled
-	behind           bool                         // some chain or the version counter is older than the broker's
 	current, highest pqcrypto.Counter             // its current envelope's version and its version counter
 	returned         map[pqcrypto.UUID]chainState // each envelope it sent
 }
@@ -180,10 +181,7 @@ func (m *Machine) syncOne(ctx context.Context, id pqcrypto.UUID) error {
 			return err
 		}
 		if !st.More {
-			if cp.held || cp.behind || seen > cp.highest {
-				return m.reconcile(ctx, id, cp)
-			}
-			return nil
+			return m.reconcile(ctx, id, cp, seen)
 		}
 		next := from
 		for _, c := range st.Chains {
@@ -317,11 +315,11 @@ func (m *Machine) syncAccount(ctx context.Context, st brokerproto.AccountState, 
 	}
 	changed := false
 	for _, c := range st.Chains {
-		id := envelopeIDOf(c.Envelope)
+		id := envelopeID(c.Envelope)
 		ok, err := m.adoptChain(a, c)
 		switch {
 		case errors.Is(err, errBehind):
-			cp.returned[id], cp.behind = chainBehind, true
+			cp.returned[id] = chainBehind
 		case err != nil:
 			cp.returned[id] = chainRefused
 		default:
@@ -396,21 +394,28 @@ func (m *Machine) adoptChain(a *Account, c brokerproto.ChainState) (bool, error)
 	return true, nil
 }
 
-// reconcile uploads the broker's chains the Control Plane lacks or holds shorter: every
-// chain it returned behind the broker's copy, and every chain above its current version it
-// did not return. They go in version order within SyncBudget per request; the last request
-// carries the version high-water mark and health and lifts the hold (§3.7).
-func (m *Machine) reconcile(ctx context.Context, id pqcrypto.UUID, cp *cpView) error {
+// reconcile uploads the broker's chains the Control Plane lacks or holds shorter, with the
+// receipts of a run or enrollment it has not acknowledged merged in: every chain it
+// returned behind that copy, every chain above its current version it did not return, and
+// every chain those pending receipts extend. They go in version order within SyncBudget per
+// request; the last request carries the version high-water mark and health and lifts the
+// hold (§3.7). Nothing is sent when the Control Plane is neither held nor behind.
+func (m *Machine) reconcile(ctx context.Context, id pqcrypto.UUID, cp *cpView, seen pqcrypto.Counter) error {
 	a, err := m.J.Account(id)
 	if err != nil {
 		return err
 	}
+	all, pending := withPending(a)
 	var chains []ChainCopy
-	for _, c := range a.Chains {
-		state := cp.returned[envelopeIDOf(c.Envelope)]
-		if state == chainBehind || (state == 0 && versionOf(c.Envelope) > cp.current) {
+	for _, c := range all {
+		eid := envelopeID(c.Envelope)
+		state := cp.returned[eid]
+		if state == chainBehind || (state == 0 && versionOf(c.Envelope) > cp.current) || (pending[eid] && state == chainSame) {
 			chains = append(chains, c)
 		}
+	}
+	if !cp.held && len(chains) == 0 && seen <= cp.highest {
+		return nil
 	}
 	slices.SortFunc(chains, func(x, y ChainCopy) int { return cmp.Compare(versionOf(x.Envelope), versionOf(y.Envelope)) })
 	req := brokerproto.ReconcileRequest{AccountID: id, Chains: []brokerproto.ChainState{}, HighestVersion: a.HighestVersion}
@@ -437,10 +442,30 @@ func (m *Machine) reconcile(ctx context.Context, id pqcrypto.UUID, cp *cpView) e
 	return nil
 }
 
-func envelopeIDOf(raw []byte) pqcrypto.UUID {
-	var e struct {
-		ID pqcrypto.UUID `json:"envelope_id"`
+// withPending returns a copy of the account's chains with the receipts of a run or an
+// enrollment the Control Plane has not acknowledged merged in, as the copy holds them once it
+// does, and the envelopes those receipts touch.
+func withPending(a *Account) ([]ChainCopy, map[pqcrypto.UUID]bool) {
+	b := &Account{Chains: make([]ChainCopy, len(a.Chains))}
+	for i, c := range a.Chains {
+		b.Chains[i] = ChainCopy{Envelope: c.Envelope, Receipts: slices.Clone(c.Receipts)}
 	}
-	json.Unmarshal(raw, &e)
-	return e.ID
+	pending := map[pqcrypto.UUID]bool{}
+	merge := func(env pqcrypto.B64, receipts []pqcrypto.B64) {
+		if id := envelopeID(env); !slices.ContainsFunc(b.Chains, func(c ChainCopy) bool { return envelopeID(c.Envelope) == id }) {
+			b.Chains = append(b.Chains, ChainCopy{Envelope: env, Receipts: []pqcrypto.B64{}})
+		}
+		for _, raw := range receipts {
+			id := envelopeID(raw) // a receipt names its envelope as envelope_id
+			addReceipt(b, id, raw)
+			pending[id] = true
+		}
+	}
+	if r := a.Run; r != nil && !r.Sent && len(r.Receipts) > 0 {
+		merge(r.NewEnvelope, r.Receipts)
+	}
+	if e := a.Enrollment; e != nil && !e.Sent && len(e.Receipts) > 0 {
+		merge(e.Candidate, e.Receipts)
+	}
+	return b.Chains, pending
 }
