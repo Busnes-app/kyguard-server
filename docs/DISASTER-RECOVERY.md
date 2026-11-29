@@ -120,5 +120,5 @@ directory in the clear.
 [docs/RESTORE.md](RESTORE.md) is the runbook: opening a capsule with the custodians' cards, putting the
 result in service, and what to distrust afterwards. Drill it once a quarter with real cards.
 A restored copy starts with scheduled deposits off; turn them on once it is the server in
-service. Its accounts start held: each takes no new work until its broker reconnects and
+service. Its managed accounts start held: each takes no new work until its broker reconnects and
 uploads the policies and receipt chains made after the capsule.
