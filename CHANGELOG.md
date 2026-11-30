@@ -13,6 +13,17 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- Make the required merge-queue check wait for every CI test job, including PostgreSQL.
+
+### Upgrade impact
+
+- This CI-only change requires no operator action, configuration change, or migration.
+  If upgrading from before `5d14ce8`, follow the broker upgrade and database rollback guidance below.
+
+## 012c69bfc28cd8d35d8c9472c5b6cff5d67fe52b
+
+### Changes
+
 - Keep login throttling effective for recently active clients when the SQLite rate limiter is full.
 
 ### Upgrade impact

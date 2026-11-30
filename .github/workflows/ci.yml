@@ -25,7 +25,7 @@ env:
 
 jobs:
   go:
-    name: Go build, vet & tests (SQLite)
+    name: Go build, vet & tests (SQLite suite)
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -414,6 +414,23 @@ jobs:
           PUSH_RELAY_URL: ""
           APNS_RELAY_URL: ""
         run: go test -count=1 -v -timeout 20m ./e2e
+
+  required:
+    # Preserve the ruleset's exact check name. Keep these dependencies in sync with publish.
+    name: Go build, vet & tests (SQLite)
+    needs: [go, postgres, connectors, web, browser, security, smoke, docker, replicas, reuse]
+    # A skipped required check can satisfy branch protection, so evaluate failed and skipped legs too.
+    if: always() && github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every CI leg to pass
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success")' <<< "$NEEDS"
 
   # Publishes the image CI tested: only for pushes to main, only
   # after every job passed, and with no checkout and no build of its own, so
