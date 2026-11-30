@@ -13,6 +13,19 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- The design spec plans a Resource Broker API, so custom brokers can reach systems the
+  standard broker cannot (Phase 1B). It also plans a limited per-host broker that reports
+  local Windows, Linux, MS SQL and PostgreSQL accounts and rotates them on its own host
+  (Phase 2). See [Design spec](docs/SPEC.md) §4.7, D.11 and D.12.
+
+### Upgrade impact
+
+- None. This release changes only the design spec; the server and broker are unchanged.
+
+## 5d14ce8a35d436b9c5509ed6105548f09b8bb100
+
+### Changes
+
 - Recover signed policies and credential history across Custodian key changes, regardless of
   which broker pool reconnects first. Each account stays held until its broker restores the
   policy's target descriptor and reconciles its receipts.
