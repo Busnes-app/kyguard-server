@@ -103,6 +103,8 @@ const (
 	MsgReceipts    = "receipts"     // ReceiptsRequest
 	MsgStatus      = "status"       // StatusRequest
 	MsgAccept      = "accept"       // AcceptRequest: §4.5 step 2 acceptance CAS
+	MsgManifests   = "manifests"    // ManifestsRequest: verified manifests the Control Plane lacks (§3.7)
+	MsgReconcile   = "reconcile"    // ReconcileRequest: the broker's copy where the Control Plane is behind (§3.7)
 
 	MsgChallenge = "challenge" // ChallengeRequest: a single-use challenge for the CLI (§3.6)
 	MsgLease     = "lease"     // LeaseRequest: mirror a checkout lease
@@ -160,8 +162,9 @@ type SyncRequest struct {
 // SyncReply is one page: manifests while any remain, then account IDs in order. Done is
 // set on the last page.
 type SyncReply struct {
-	Manifests []pqcrypto.B64  `json:"manifests"`
-	Accounts  []pqcrypto.UUID `json:"accounts"`
+	Manifests       []pqcrypto.B64   `json:"manifests"`
+	PendingPolicies []pqcrypto.HexID `json:"pending_policies,omitempty"`
+	Accounts        []pqcrypto.UUID  `json:"accounts"`
 	// AccountsNext, while not Done, is the AccountsAfter of the next page.
 	AccountsNext pqcrypto.UUID `json:"accounts_next,omitzero"`
 	Done         bool          `json:"done"`
@@ -183,7 +186,30 @@ type AccountState struct {
 	Descriptor     pqcrypto.B64     `json:"descriptor,omitzero"`
 	Chains         []ChainState     `json:"chains"`
 	HighestVersion pqcrypto.Counter `json:"highest_version"`
+	// CurrentVersion is the current envelope's version. Reconcile is set while a restore
+	// holds the account until the broker reconciles it (§3.7, §9.4 rule 3).
+	CurrentVersion pqcrypto.Counter `json:"current_version,omitzero"`
+	Reconcile      bool             `json:"reconcile,omitzero"`
 	More           bool             `json:"more,omitzero"`
+}
+
+// ReconcileRequest uploads, in version order and within SyncBudget per request, the
+// broker's chains the Control Plane lacks or holds shorter. The last request has Done: it
+// raises the version counter to HighestVersion, sets the health and lifts the hold.
+type ReconcileRequest struct {
+	AccountID      pqcrypto.UUID    `json:"account_id"`
+	Chains         []ChainState     `json:"chains"`
+	HighestVersion pqcrypto.Counter `json:"highest_version"`
+	Health         string           `json:"health,omitzero"`
+	Reason         string           `json:"reason,omitzero"`
+	Done           bool             `json:"done,omitzero"`
+}
+
+// ManifestsRequest uploads verified manifests the Control Plane lacks, in the broker's
+// acceptance order, with the target descriptors their policies pin.
+type ManifestsRequest struct {
+	Manifests   []pqcrypto.B64 `json:"manifests"`
+	Descriptors []pqcrypto.B64 `json:"descriptors,omitzero"`
 }
 
 // ChainState is an envelope and its receipts in order.

@@ -42,6 +42,17 @@ the wire and TLS are `internal/brokerproto`'s.
 - `Sync` accepts manifests only through `Trust.Accept` (rollback and forks alerted, never
   applied), descriptors only if their policy pins the digest, and chains only if they
   verify and extend the broker's copy.
+- Reconciliation (`sync.go`, §3.7). An older epoch the Control Plane lists before a newer
+  one is history and is skipped. One listed after a newer one is a rollback and is alerted.
+  Before the account pages, the broker replays missing manifests in journal order and
+  retries its pool's staged policies with the descriptors it has. A refused upload stops
+  sync before account reconciliation. The upload set (`withPending`) is the chain copy with an
+  unacknowledged run's or enrollment's receipts merged in. It takes every chain the Control
+  Plane returned as a strict prefix (`errBehind`, alerted), every chain above its current
+  version it did not return, and every chain those pending receipts extend, never a
+  diverging one. The broker reconciles when that set is not empty, when the Control Plane
+  holds the account (`AccountState.Reconcile`), or when its version counter is below the
+  broker's. The last `reconcile` request is `Done` and lifts the hold.
 - Scheduler (`schedule.go`, §3.4, §4.4): `Tick` evaluates each account's signed schedule by
   the broker's clock and runs only the latest outstanding occurrence (due in the past and
   after the floor `max(last consumed due, policy persisted at, current commit)`). An

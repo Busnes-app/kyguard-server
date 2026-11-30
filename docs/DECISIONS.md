@@ -578,3 +578,37 @@ Numbered separately: these came from the parallel crypto stack.
      same-origin proof-of-work challenge. With the vault enabled, accept the
      `pow` and `none` CAPTCHA settings and reject other values at startup.
      Keep CAPTCHA scripts from third parties outside the vault origin.
+
+## Restore and broker reconciliation (§3.7, §9.4)
+
+219. §3.7, §9.4 rule 3 (restore hold). `kyguard-server restore` writes
+     `broker_reconcile_pending`. The next start holds every managed account in a broker pool in one transaction,
+     so a capsule from any earlier build is held too. A held account gets no version
+     reservation, enrollment or relayed transaction until its broker sends the last
+     `reconcile` request for it. That request raises the version counter to the
+     broker's high-water mark before the hold lifts.
+220. §3.7 (what the broker uploads). The broker uploads a chain only when the Control
+     Plane returned it as a strict prefix of the broker's copy, or omitted it and it is
+     above the current version, counting the receipts of a run or enrollment the Control
+     Plane has not acknowledged. A diverging chain is alerted and never uploaded. The
+     Control Plane verifies an uploaded chain as history and appends only receipts
+     beyond what it holds. It completes them per operation as `receipts` does, so the
+     current envelope, run states and lock releases come from the receipts alone.
+     Reconciliation runs whenever such a chain exists or the Control Plane is held or
+     behind on versions. A database restored outside `kyguard-server restore` is not held
+     but still catches up. An aborted chain above the current version is uploaded again
+     on each connect; the Control Plane finds it stored and changes nothing.
+221. §3.7 (manifest rollback alerts). The Control Plane lists each scope's epochs in
+     rising order. An older epoch listed before a newer one is history and raises no
+     alert. One listed after a newer one is a rollback and is alerted. A Control Plane
+     whose newest epoch trails the broker's is alerted once and sent what it lacks. A
+     managed policy goes in only from its own pool's broker, with its descriptor stored
+     first, so no account is left with a policy whose descriptor is missing.
+222. §4.1 (no reconcile-only admission, owner decision 2026-11-28). Brokers exist only
+     through pairing, which needs a one-time secret, so the Control Plane admits only a
+     broker it holds a pairing record for. A broker paired after the capsule is refused
+     after a restore. Pair a new broker and admit it as a replacement; its accounts stay
+     held until then. A paired broker whose admitting pool manifest was signed after the
+     capsule is admitted once that signed manifest is submitted again. Closing restored
+     leases and intents the broker no longer lists (`closed_by_reconcile`) is the next
+     release.

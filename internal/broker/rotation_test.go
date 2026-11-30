@@ -699,7 +699,9 @@ func TestSyncFollowsTheAccountCursor(t *testing.T) {
 	if err := m.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(asked) != 2 || asked[1] != "00000000-0000-7000-8000-000000000001" {
+	// This Control Plane lists no manifests, so the broker uploads its own and reads the
+	// first page again before following the cursor.
+	if len(asked) != 3 || asked[0] != "" || asked[1] != "" || asked[2] != "00000000-0000-7000-8000-000000000001" {
 		t.Fatalf("pages asked after %v", asked)
 	}
 	stuck = true

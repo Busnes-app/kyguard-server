@@ -51,6 +51,7 @@ type Trust struct {
 	records     map[recordKey]*Record
 	policies    map[Digest]*PolicyManifest // every policy accepted, for sealing contexts
 	order       []*Record                  // acceptance order, for persistence
+	pending     map[HexID]bool             // verified history awaiting descriptor activation on the Control Plane
 }
 
 // NewTrust verifies a bundle against the fingerprint pinned out of band. Without a match it
@@ -117,13 +118,24 @@ func (t *Trust) RecoveryKey() *RecoveryKeyManifest {
 	return t.Lookup(TypeRecoveryKey, t.deployment).Manifest.(*RecoveryKeyManifest)
 }
 
-// Policy returns the current policy for an account and its digest, or nil.
+// SetPendingPolicies keeps verified policies usable as history but not as current policy.
+func (t *Trust) SetPendingPolicies(pending map[HexID]bool) { t.pending = pending }
+
+// Policy returns the current active policy for an account and its digest, or nil.
 func (t *Trust) Policy(account UUID) (*PolicyManifest, Digest) {
 	r := t.Lookup(TypePolicy, account)
-	if r == nil {
-		return nil, Digest{}
+	if r != nil && (len(t.pending) == 0 || !t.pending[r.Digest.Hex()]) {
+		return r.Manifest.(*PolicyManifest), r.Digest
 	}
-	return r.Manifest.(*PolicyManifest), r.Digest
+	if r != nil {
+		for i := len(t.order) - 1; i >= 0; i-- {
+			r := t.order[i]
+			if r.Type == TypePolicy && r.ScopeID == account && !t.pending[r.Digest.Hex()] {
+				return r.Manifest.(*PolicyManifest), r.Digest
+			}
+		}
+	}
+	return nil, Digest{}
 }
 
 // PolicyByDigest returns any accepted policy by its digest: an envelope's sealing context.

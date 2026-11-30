@@ -28,10 +28,11 @@ var ErrTooLarge = errors.New("cptrust: manifest too large")
 // Trust caches the replayed state and catches up from the database before every use, so
 // replicas that accepted manifests are seen without a restart.
 type Trust struct {
-	st  store.Store
-	mu  sync.Mutex
-	tr  *pqcrypto.Trust
-	seq int64
+	st         store.Store
+	mu         sync.Mutex
+	tr         *pqcrypto.Trust
+	seq        int64
+	hasPending bool
 }
 
 // New returns a Trust over st; it loads lazily.
@@ -52,7 +53,7 @@ func (c *Trust) catchUp(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("cptrust: stored bundle: %w", err)
 		}
-		c.tr, c.seq = tr, 0
+		c.tr, c.seq, c.hasPending = tr, 0, false
 	}
 	ms, err := c.st.Guard().Manifests(ctx, c.seq)
 	if err != nil {
@@ -64,6 +65,7 @@ func (c *Trust) catchUp(ctx context.Context) error {
 			return fmt.Errorf("cptrust: stored manifest %d: %w", m.Seq, err)
 		}
 		c.seq = m.Seq
+		c.hasPending = c.hasPending || m.Pending
 	}
 	return nil
 }
@@ -75,13 +77,36 @@ func (c *Trust) View(ctx context.Context, fn func(tr *pqcrypto.Trust) error) err
 	if err := c.catchUp(ctx); err != nil {
 		return err
 	}
+	if c.hasPending {
+		// Activation can be written by a replica without appending to the verification log.
+		digests, err := c.st.Guard().PendingPolicyDigests(ctx, c.seq)
+		if err != nil {
+			return err
+		}
+		pending := make(map[pqcrypto.HexID]bool, len(digests))
+		for _, d := range digests {
+			pending[pqcrypto.HexID(d)] = true
+		}
+		c.tr.SetPendingPolicies(pending)
+		c.hasPending = len(pending) > 0
+	}
 	return fn(c.tr)
 }
 
 // Submit verifies a manifest against the current state and persists it. A manifest the
 // state already holds is an idempotent success (added false). Equivocation is audited as an
 // alert before the error is returned.
-func (c *Trust) Submit(ctx context.Context, raw []byte, actor, ip string) (rec *pqcrypto.Record, added bool, err error) {
+func (c *Trust) Submit(ctx context.Context, raw []byte, actor, ip string) (*pqcrypto.Record, bool, error) {
+	return c.submit(ctx, raw, actor, ip, false)
+}
+
+// StagePolicy verifies a held account's policy in sequence without activating it.
+func (c *Trust) StagePolicy(ctx context.Context, raw []byte, actor string) error {
+	_, _, err := c.submit(ctx, raw, actor, "", true)
+	return err
+}
+
+func (c *Trust) submit(ctx context.Context, raw []byte, actor, ip string, pending bool) (*pqcrypto.Record, bool, error) {
 	if len(raw) > MaxManifest {
 		return nil, false, ErrTooLarge
 	}
@@ -107,15 +132,20 @@ func (c *Trust) Submit(ctx context.Context, raw []byte, actor, ip string) (rec *
 			return rec, false, nil
 		}
 		tm := &store.TrustManifest{Seq: c.seq + 1, Type: rec.Type, ScopeID: string(rec.ScopeID),
-			Epoch: uint64(rec.Epoch), Digest: string(rec.Digest.Hex()), Manifest: rec.Canonical}
+			Epoch: uint64(rec.Epoch), Digest: string(rec.Digest.Hex()), Manifest: rec.Canonical, Pending: pending}
 		if p, ok := rec.Manifest.(*pqcrypto.PolicyManifest); ok {
 			tm.TargetDescriptor = string(p.TargetDescriptorDigest)
 		}
+		action := "trust.manifest_accepted"
+		if pending {
+			action = "trust.policy_staged"
+		}
 		err = c.st.Guard().AppendManifest(ctx, tm,
-			&store.AuditRecord{UserID: actor, Action: "trust.manifest_accepted", Resource: rec.Type + ":" + string(rec.ScopeID),
+			&store.AuditRecord{UserID: actor, Action: action, Resource: rec.Type + ":" + string(rec.ScopeID),
 				Details: "epoch=" + rec.Epoch.String() + " digest=" + string(rec.Digest.Hex()), IPAddress: ip})
 		if err == nil {
 			c.seq++
+			c.hasPending = c.hasPending || pending
 			return rec, true, nil
 		}
 		c.tr = nil // the in-memory Accept is not persisted: rebuild from the database

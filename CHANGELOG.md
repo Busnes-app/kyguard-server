@@ -13,6 +13,20 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- Recover signed policies and credential history across Custodian key changes, regardless of
+  which broker pool reconnects first. Each account stays held until its broker restores the
+  policy's target descriptor and reconciles its receipts.
+
+### Upgrade impact
+
+- The server adds a policy activation flag to the trust manifest table on startup. Upgrade
+  brokers with the server so they retry policies staged during recovery. For rollback, restore
+  the pre-upgrade database rather than running an older server on the migrated one.
+
+## b30479746f7600e7a62ae1195cf4312b6994a98b
+
+### Changes
+
 - Update the shared web styles and theme assets to ky-ui 0.13.0 and rebuild the embedded frontend.
 
 - Run CI for GitHub merge-queue candidates, including SQLite builds and tests.
@@ -28,6 +42,9 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 - Recovery key pinning, KyRecovery pairing, and production backup exports and
   deposits require the exact key and topology authorized by the signed
   bootstrap bundle.
+- After a restore, every managed account is held until its broker reconnects. The broker
+  uploads the policies and receipt chains the capsule is missing; the Control
+  Plane takes only what verifies and never reuses a secret version.
 
 ### Upgrade impact
 
@@ -35,6 +52,9 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
   matching pins work as-is. Backups with a missing bundle or a different key
   or share topology stop before sealing. The disposable restore drill still runs.
   See [Backups and disaster recovery](docs/DISASTER-RECOVERY.md).
+- Upgrade brokers with the server: an older broker never reconciles, so after a
+  restore its accounts stay held. A broker paired after the capsule was taken is
+  refused; pair a replacement. See [Restoring](docs/RESTORE.md).
 
 ## ce725260cac75dad271a448ac1de1133a14a739b
 

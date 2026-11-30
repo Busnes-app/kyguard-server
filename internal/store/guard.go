@@ -23,6 +23,8 @@ type GuardStore interface {
 	// AppendManifest stores the next verified manifest; m.Seq must be the current maximum
 	// plus one, otherwise ErrConflict (another writer appended first: catch up and retry).
 	AppendManifest(ctx context.Context, m *TrustManifest, audit *AuditRecord) error
+	PendingPolicyDigests(ctx context.Context, through int64) ([]string, error)
+	ActivatePolicy(ctx context.Context, account, digest, descriptor string, audit *AuditRecord) error
 
 	CreatePool(ctx context.Context, p *BrokerPool, audit *AuditRecord) error
 	GetPool(ctx context.Context, id string) (*BrokerPool, error)
@@ -64,6 +66,7 @@ type TrustManifest struct {
 	Digest     string
 	Manifest   []byte
 	AcceptedAt time.Time
+	Pending    bool // verified history, not yet active
 	// TargetDescriptor is a policy's target_descriptor_digest; AppendManifest refuses a
 	// change of it while a checkout lease is open (§3.3). Not stored.
 	TargetDescriptor string
@@ -188,7 +191,7 @@ func (g guardStore) ManifestsPage(ctx context.Context, after int64, limit int) (
 }
 
 func (g guardStore) manifests(ctx context.Context, limit string, args ...any) ([]*TrustManifest, error) {
-	rows, err := g.s.db.QueryContext(ctx, g.s.rebind(`SELECT seq, type, scope_id, epoch, digest, manifest, accepted_at FROM trust_manifests WHERE seq > ? ORDER BY seq`+limit), args...)
+	rows, err := g.s.db.QueryContext(ctx, g.s.rebind(`SELECT seq, type, scope_id, epoch, digest, manifest, accepted_at, pending FROM trust_manifests WHERE seq > ? ORDER BY seq`+limit), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -198,10 +201,11 @@ func (g guardStore) manifests(ctx context.Context, limit string, args ...any) ([
 		var m TrustManifest
 		var raw string
 		var epoch int64
-		if err := rows.Scan(&m.Seq, &m.Type, &m.ScopeID, &epoch, &m.Digest, &raw, &m.AcceptedAt); err != nil {
+		var pending int
+		if err := rows.Scan(&m.Seq, &m.Type, &m.ScopeID, &epoch, &m.Digest, &raw, &m.AcceptedAt, &pending); err != nil {
 			return nil, err
 		}
-		m.Epoch, m.Manifest = uint64(epoch), []byte(raw)
+		m.Epoch, m.Manifest, m.Pending = uint64(epoch), []byte(raw), pending != 0
 		out = append(out, &m)
 	}
 	return out, rows.Err()
@@ -212,13 +216,18 @@ func (g guardStore) AppendManifest(ctx context.Context, m *TrustManifest, audit 
 		if err := g.s.lockManifests(ctx, tx); err != nil {
 			return err
 		}
-		if m.Type == "policy" {
-			var open string
-			err := tx.QueryRowContext(ctx, g.s.rebind(`SELECT target_descriptor_digest FROM checkout_leases WHERE account_id = ? AND state <> 'closed'`), m.ScopeID).Scan(&open)
-			switch {
-			case err == nil && open != m.TargetDescriptor:
-				return ErrLeaseOpen
-			case err != nil && !errors.Is(err, sql.ErrNoRows):
+		pending := 0
+		if m.Pending {
+			var held int
+			if err := tx.QueryRowContext(ctx, g.s.rebind(`SELECT reconcile_pending FROM accounts WHERE id = ? AND account_kind = 'managed'`), m.ScopeID).Scan(&held); err != nil {
+				return err
+			}
+			if m.Type != "policy" || held != 1 {
+				return ErrConflict
+			}
+			pending = 1
+		} else if m.Type == "policy" {
+			if err := g.checkPolicyLease(ctx, tx, m.ScopeID, m.TargetDescriptor); err != nil {
 				return err
 			}
 		}
@@ -229,12 +238,75 @@ func (g guardStore) AppendManifest(ctx context.Context, m *TrustManifest, audit 
 		if m.Seq != max+1 {
 			return ErrConflict
 		}
-		if _, err := tx.ExecContext(ctx, g.s.rebind(`INSERT INTO trust_manifests (seq, type, scope_id, epoch, digest, manifest, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)`),
-			m.Seq, m.Type, m.ScopeID, int64(m.Epoch), m.Digest, string(m.Manifest), time.Now().UTC()); err != nil {
+		if _, err := tx.ExecContext(ctx, g.s.rebind(`INSERT INTO trust_manifests (seq, type, scope_id, epoch, digest, manifest, accepted_at, pending) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+			m.Seq, m.Type, m.ScopeID, int64(m.Epoch), m.Digest, string(m.Manifest), time.Now().UTC(), pending); err != nil {
 			return err
 		}
 		return g.s.auditTx(ctx, tx, audit)
 	})
+}
+
+func (g guardStore) PendingPolicyDigests(ctx context.Context, through int64) ([]string, error) {
+	rows, err := g.s.db.QueryContext(ctx, g.s.rebind(`SELECT digest FROM trust_manifests WHERE pending = 1 AND seq <= ?`), through)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var digest string
+		if err := rows.Scan(&digest); err != nil {
+			return nil, err
+		}
+		out = append(out, digest)
+	}
+	return out, rows.Err()
+}
+
+// ActivatePolicy leaves the verification sequence intact. Only the latest verified policy
+// can become active, and only with its descriptor and the same lease fence as live admission.
+func (g guardStore) ActivatePolicy(ctx context.Context, account, digest, descriptor string, audit *AuditRecord) error {
+	return g.s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := g.s.lockManifests(ctx, tx); err != nil {
+			return err
+		}
+		var latest string
+		var pending int
+		if err := tx.QueryRowContext(ctx, g.s.rebind(`SELECT digest, pending FROM trust_manifests WHERE type = 'policy' AND scope_id = ? ORDER BY seq DESC LIMIT 1`), account).Scan(&latest, &pending); err != nil {
+			return err
+		}
+		if latest != digest {
+			return ErrConflict
+		}
+		if pending == 0 {
+			return nil
+		}
+		if err := g.checkPolicyLease(ctx, tx, account, descriptor); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, g.s.rebind(`UPDATE trust_manifests SET pending = 0
+			WHERE type = 'policy' AND scope_id = ? AND digest = ? AND pending = 1 AND EXISTS
+			(SELECT 1 FROM target_descriptors WHERE account_id = ? AND digest = ?)`), account, digest, account, descriptor)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return ErrConflict
+		}
+		return g.s.auditTx(ctx, tx, audit)
+	})
+}
+
+func (g guardStore) checkPolicyLease(ctx context.Context, tx *sql.Tx, account, descriptor string) error {
+	var open string
+	err := tx.QueryRowContext(ctx, g.s.rebind(`SELECT target_descriptor_digest FROM checkout_leases WHERE account_id = ? AND state <> 'closed'`), account).Scan(&open)
+	if err == nil && open != descriptor {
+		return ErrLeaseOpen
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
 }
 
 func (g guardStore) CreatePool(ctx context.Context, p *BrokerPool, audit *AuditRecord) error {

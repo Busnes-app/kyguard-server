@@ -23,11 +23,24 @@ var (
 // handle answers one broker request. Every request is re-authorized against the current
 // manifests, so a broker revoked mid-connection is refused from its next request on.
 func (l *Listener) handle(ctx context.Context, b *store.Broker, m Message) (any, error) {
-	var out any
-	err := l.Trust.View(ctx, func(tr *pqcrypto.Trust) error {
+	active := func(tr *pqcrypto.Trust) error {
 		pool := tr.Pool(pqcrypto.UUID(b.PoolID))
 		if pool == nil || pool.Active() == nil || pool.Active().BrokerID != pqcrypto.UUID(b.ID) {
 			return errNotActive
+		}
+		return nil
+	}
+	if m.Type == MsgManifests {
+		// Submit takes the lock View holds; a manifest verifies on its signatures alone.
+		if err := l.Trust.View(ctx, active); err != nil {
+			return nil, err
+		}
+		return nil, l.manifests(ctx, b, m.Body)
+	}
+	var out any
+	err := l.Trust.View(ctx, func(tr *pqcrypto.Trust) error {
+		if err := active(tr); err != nil {
+			return err
 		}
 		var err error
 		switch m.Type {
@@ -47,6 +60,8 @@ func (l *Listener) handle(ctx context.Context, b *store.Broker, m Message) (any,
 			err = l.status(ctx, tr, b, m.Body)
 		case MsgAccept:
 			err = l.accept(ctx, tr, b, m.Body)
+		case MsgReconcile:
+			err = l.reconcile(ctx, tr, b, m.Body)
 		case MsgChallenge, MsgDelivery, MsgTxResult:
 			err = l.mailbox(ctx, tr, b, m.Type, m.Body)
 		case MsgLease:
@@ -100,6 +115,9 @@ func (l *Listener) sync(ctx context.Context, tr *pqcrypto.Trust, b *store.Broker
 		}
 		budget -= size
 		out.Manifests = append(out.Manifests, m.Manifest)
+		if m.Pending {
+			out.PendingPolicies = append(out.PendingPolicies, pqcrypto.HexID(m.Digest))
+		}
 	}
 	if len(out.Manifests) > 0 {
 		return out, nil // accounts come once every manifest is delivered
@@ -132,7 +150,8 @@ func (l *Listener) syncAccount(ctx context.Context, tr *pqcrypto.Trust, b *store
 	if err != nil {
 		return nil, err
 	}
-	st := &AccountState{AccountID: req.AccountID, HighestVersion: pqcrypto.Counter(a.HighestSecretVersion), Chains: []ChainState{}}
+	st := &AccountState{AccountID: req.AccountID, HighestVersion: pqcrypto.Counter(a.HighestSecretVersion), Chains: []ChainState{},
+		CurrentVersion: pqcrypto.Counter(a.CurrentVersion), Reconcile: a.ReconcilePending}
 	// The broker cannot use a state without its policy's descriptor, so a failed lookup is
 	// an error it retries, not a quiet omission (PR Reviewer Guide on #10).
 	raw, err := l.Store.Vault().TargetDescriptor(ctx, string(p.TargetDescriptorDigest))
@@ -326,22 +345,216 @@ func (l *Listener) receipts(ctx context.Context, tr *pqcrypto.Trust, b *store.Br
 		}
 		out = append(out, &store.StoredReceipt{EnvelopeID: string(r.EnvelopeID), ReceiptSeq: uint64(r.ReceiptSeq), ReceiptType: r.ReceiptType,
 			OperationID: string(r.OperationID), Digest: string(ch.Head), PrevReceiptHash: string(prev), Receipt: canon})
-		switch {
-		case r.ReceiptType == pqcrypto.ReceiptCommitTarget:
-			runState = "target_verified"
-		case r.ReceiptType == pqcrypto.ReceiptRelease:
-			current, runState, lock = string(r.EnvelopeID), "release_authorized", store.LockDelete
-		case r.ReceiptType == pqcrypto.ReceiptVaultCommit: // a verified enrollment (§4.5 step 3)
-			current, lock = string(r.EnvelopeID), store.LockDelete
-		case r.Reason == pqcrypto.ReasonEnrollmentFailed: // §4.5 step 4: give the lock back
-			lock = store.LockRestore
-		case r.Reason == pqcrypto.ReasonSuperseded:
-			// Part of an enrollment commit; its vault_commit decides the lock.
-		case r.ReceiptType == pqcrypto.ReceiptAbort:
-			runState, lock = "aborted", store.LockDelete
-		}
+		outcome(r, &current, &runState, &lock)
 	}
 	return l.Store.Vault().Complete(ctx, string(req.OperationID), string(req.AccountID), out, current, runState, lock)
+}
+
+// outcome applies one verified receipt to what its operation's Complete sets: the current
+// envelope, the run state and the lock. A later receipt of the operation overrides.
+func outcome(r *pqcrypto.EnvelopeReceipt, current, runState *string, lock *store.LockAction) {
+	switch {
+	case r.ReceiptType == pqcrypto.ReceiptCommitTarget:
+		*runState = "target_verified"
+	case r.ReceiptType == pqcrypto.ReceiptRelease:
+		*current, *runState, *lock = string(r.EnvelopeID), "release_authorized", store.LockDelete
+	case r.ReceiptType == pqcrypto.ReceiptVaultCommit: // a verified enrollment (§4.5 step 3)
+		*current, *lock = string(r.EnvelopeID), store.LockDelete
+	case r.Reason == pqcrypto.ReasonEnrollmentFailed: // §4.5 step 4: give the lock back
+		*lock = store.LockRestore
+	case r.Reason == pqcrypto.ReasonSuperseded:
+		// Part of an enrollment commit; its vault_commit decides the lock.
+	case r.ReceiptType == pqcrypto.ReceiptAbort:
+		*runState, *lock = "aborted", store.LockDelete
+	}
+}
+
+// reconcile applies the broker's copy where the Control Plane is behind, as after a restore
+// (§3.7). Each chain verifies as history and must extend what the store holds; its new
+// receipts are completed per operation exactly as receipts would have, so the current
+// envelope, run states and the locks they release follow from them alone. Done raises the
+// version counter, sets the health and lifts the hold.
+func (l *Listener) reconcile(ctx context.Context, tr *pqcrypto.Trust, b *store.Broker, body json.RawMessage) error {
+	var req ReconcileRequest
+	if err := decode(body, &req); err != nil {
+		return err
+	}
+	a, _, err := l.account(ctx, tr, b, req.AccountID)
+	if err != nil {
+		return err
+	}
+	for _, c := range req.Chains {
+		if err := l.reconcileChain(ctx, tr, a.ID, c); err != nil {
+			return err
+		}
+	}
+	if !req.Done {
+		return nil
+	}
+	return l.Store.Vault().Reconciled(ctx, a.ID, uint64(req.HighestVersion), req.Health, req.Reason)
+}
+
+func (l *Listener) reconcileChain(ctx context.Context, tr *pqcrypto.Trust, account string, c ChainState) error {
+	v, err := tr.VerifyEnvelope(c.Envelope, pqcrypto.EnvelopeContext{})
+	if err != nil {
+		return err
+	}
+	if v.Scope.ID != pqcrypto.UUID(account) {
+		return pqcrypto.ErrHeader
+	}
+	env, err := canonical.Marshal(v.SecretEnvelope)
+	if err != nil {
+		return err
+	}
+	vs := l.Store.Vault()
+	stored, err := vs.Chain(ctx, account, string(v.EnvelopeID))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		stored = &store.StoredChain{}
+	case err != nil:
+		return err
+	case !slices.Equal(stored.Envelope.Envelope, env):
+		return store.ErrConflict
+	}
+	type opReceipts struct {
+		op, current, runState string
+		lock                  store.LockAction
+		rs                    []*store.StoredReceipt
+	}
+	var ops []*opReceipts
+	ch := pqcrypto.NewChain(v)
+	for i, raw := range c.Receipts {
+		prev := ch.Head
+		r, err := tr.Append(ch, raw, pqcrypto.ReceiptContext{})
+		if err != nil {
+			return err
+		}
+		canon, err := canonical.Marshal(r)
+		if err != nil {
+			return err
+		}
+		if i < len(stored.Receipts) {
+			if !slices.Equal(stored.Receipts[i].Receipt, canon) {
+				return store.ErrConflict // diverges from the store
+			}
+			continue
+		}
+		if len(ops) == 0 || ops[len(ops)-1].op != string(r.OperationID) {
+			ops = append(ops, &opReceipts{op: string(r.OperationID)})
+		}
+		o := ops[len(ops)-1]
+		o.rs = append(o.rs, &store.StoredReceipt{EnvelopeID: string(r.EnvelopeID), ReceiptSeq: uint64(r.ReceiptSeq), ReceiptType: r.ReceiptType,
+			OperationID: string(r.OperationID), Digest: string(ch.Head), PrevReceiptHash: string(prev), Receipt: canon})
+		outcome(r, &o.current, &o.runState, &o.lock)
+	}
+	if stored.Envelope == nil {
+		if err := vs.PutHistory(ctx, &store.StoredEnvelope{EnvelopeID: string(v.EnvelopeID), AccountID: account, SecretVersion: uint64(v.SecretVersion),
+			EnvelopeKind: v.EnvelopeKind, Digest: string(v.Digest.Hex()), Envelope: env}); err != nil {
+			return err
+		}
+	}
+	for _, o := range ops {
+		if err := vs.Complete(ctx, o.op, account, o.rs, o.current, o.runState, o.lock); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// manifests replays in journal order so a Custodian change cannot overtake a policy that
+// still needs its old quorum. Only the owning broker can activate a staged managed policy.
+func (l *Listener) manifests(ctx context.Context, b *store.Broker, body json.RawMessage) error {
+	var req ManifestsRequest
+	if err := decode(body, &req); err != nil {
+		return err
+	}
+	descs := map[pqcrypto.HexID][]byte{}
+	for _, raw := range req.Descriptors {
+		_, d, err := pqcrypto.DecodeTargetDescriptor(raw)
+		if err != nil {
+			return err
+		}
+		descs[d.Hex()] = raw
+	}
+	for _, raw := range req.Manifests {
+		if err := l.replayManifest(ctx, b, raw, descs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l *Listener) replayManifest(ctx context.Context, b *store.Broker, raw []byte, descs map[pqcrypto.HexID][]byte) error {
+	actor := "broker:" + b.ID
+	var p pqcrypto.PolicyManifest
+	if typ, _ := pqcrypto.PeekType(raw); typ != pqcrypto.TypePolicy {
+		_, _, err := l.Trust.Submit(ctx, raw, actor, "")
+		return err
+	}
+	if _, err := canonical.Decode(raw, &p); err != nil {
+		return err
+	}
+	if p.AccountKind != pqcrypto.KindManaged {
+		_, _, err := l.Trust.Submit(ctx, raw, actor, "")
+		return err
+	}
+	vs := l.Store.Vault()
+	a, err := vs.GetAccount(ctx, string(p.AccountID))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if a.PoolID != string(p.PoolID) {
+		return nil
+	}
+	ready := false
+	if a.PoolID == b.PoolID {
+		ready, err = l.restoreDescriptor(ctx, &p, raw, descs[p.TargetDescriptorDigest])
+		if errors.Is(err, pqcrypto.ErrEquivocation) {
+			// Submit records the equivocation; never store a descriptor on this path.
+			if _, _, submitErr := l.Trust.Submit(ctx, raw, actor, ""); submitErr != nil {
+				return submitErr
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if !ready {
+		if a.ReconcilePending {
+			return l.Trust.StagePolicy(ctx, raw, actor)
+		}
+		return nil
+	}
+	rec, added, err := l.Trust.Submit(ctx, raw, actor, "")
+	if err != nil || added {
+		return err
+	}
+	digest := string(rec.Digest.Hex())
+	return l.Store.Guard().ActivatePolicy(ctx, a.ID, digest, string(p.TargetDescriptorDigest), &store.AuditRecord{
+		UserID: actor, Action: "trust.policy_activated", Resource: "policy:" + a.ID, Details: "digest=" + digest,
+	})
+}
+
+func (l *Listener) restoreDescriptor(ctx context.Context, p *pqcrypto.PolicyManifest, raw, desc []byte) (bool, error) {
+	vs := l.Store.Vault()
+	if _, err := vs.TargetDescriptor(ctx, string(p.TargetDescriptorDigest)); err == nil {
+		return true, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+	if desc == nil {
+		return false, nil
+	}
+	if td, _, _ := pqcrypto.DecodeTargetDescriptor(desc); td.AccountID != p.AccountID || td.DeploymentID != p.DeploymentID {
+		return false, nil
+	}
+	if err := l.Trust.View(ctx, func(tr *pqcrypto.Trust) error { return tr.Check(raw) }); err != nil {
+		return false, err
+	}
+	return true, vs.PutTargetDescriptor(ctx, string(p.TargetDescriptorDigest), string(p.AccountID), desc)
 }
 
 func (l *Listener) status(ctx context.Context, tr *pqcrypto.Trust, b *store.Broker, body json.RawMessage) error {
