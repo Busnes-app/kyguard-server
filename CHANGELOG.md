@@ -13,6 +13,18 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- Update the shared web styles and theme assets to ky-ui 0.13.0 and rebuild the embedded frontend.
+
+- Run CI for GitHub merge-queue candidates, including SQLite builds and tests.
+
+### Upgrade impact
+
+- Existing installations need no configuration changes or data migration.
+
+## b50bd877014de4f64c742dd1162dd448aaff4935
+
+### Changes
+
 - Recovery key pinning, KyRecovery pairing, and production backup exports and
   deposits require the exact key and topology authorized by the signed
   bootstrap bundle.
