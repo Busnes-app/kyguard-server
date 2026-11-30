@@ -12,7 +12,10 @@ Owns data models, store interfaces (`UserStore`, `SessionStore`, `GroupStore`, `
   transaction. `Reserve` and `ReserveEnrollment` refuse a new allocation on a held account
   (`ErrReconcilePending`), and so does `PutTx`. Only `Reconciled` lifts the hold, after
   policy activation and raising the version counter. `PutHistory` stores a reconciled envelope without a lock
-  and raises the counter to its version.
+  and raises the counter to its version. A new abort receipt in `Complete` deletes the
+  rotation lock reserved at its envelope's version, so a restored lock that a later
+  enrollment superseded does not outlive reconciliation; enrollment locks are left to
+  `LockDelete` and `LockRestore`.
 - `Guard().BrowserKey` scopes encrypted user bundles to the user, issuer and subject.
   Migration 302 adds `browser_keys` to the snapshot and migration inventory.
   Creation is atomic with its audit record and only exact retries can reuse the row.

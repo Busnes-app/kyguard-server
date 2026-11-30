@@ -272,6 +272,40 @@ func TestRestoreTwoPoolsAcrossCustodianReplacement(t *testing.T) {
 	}
 }
 
+// The capsule holds a quarantined account's stuck rotation lock; the account was re-enrolled
+// after it. Reconciliation's superseding abort releases that restored lock, so the hold lifts
+// onto an account that can rotate again (security review of #38, "superseded rotation locks").
+func TestRestoreReleasesASupersededRotationLock(t *testing.T) {
+	r := newEnrollRig(t, true)
+	ctx := context.Background()
+	m := r.machine()
+	defer m.J.Close()
+	quarantineV2(t, r, m)
+	stuck := r.account(m).Run
+	if r.cpLock() != string(stuck.OperationID) {
+		t.Fatalf("lock %q before the capsule", r.cpLock())
+	}
+	snapshot := r.cp.Snapshot()
+	r.target.password = "Reset-By-Operator-1!"
+	if _, err := r.enroll(m, "Reset-By-Operator-1!"); err != nil {
+		t.Fatal(err)
+	}
+	r.cp.Restore(snapshot, true)
+	r.reconnect(m)
+	if err := m.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.cpAccount(); a.ReconcilePending || a.CurrentVersion != 3 || r.cpLock() != "" {
+		t.Fatalf("reconciled: held %v current v%d lock %q", a.ReconcilePending, a.CurrentVersion, r.cpLock())
+	}
+	if err := m.Rotate(ctx, r.pol.AccountID, 1, due.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.account(m); a.Run.State != broker.StateReleaseAuthorized || a.Run.SecretVersion != 4 {
+		t.Fatalf("next rotation %+v", a.Run)
+	}
+}
+
 func envelopeID(t *testing.T, raw []byte) string {
 	t.Helper()
 	var e struct {

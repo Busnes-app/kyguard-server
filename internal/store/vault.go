@@ -97,7 +97,8 @@ type VaultStore interface {
 	// Chain returns one envelope of the account with its receipts, or ErrNotFound.
 	Chain(ctx context.Context, accountID, envelopeID string) (*StoredChain, error)
 	// Complete appends receipts by compare-and-swap (a byte-identical re-append is a no-op),
-	// marks the run of every envelope a new abort receipt names aborted, sets
+	// marks the run of every envelope a new abort receipt names aborted and deletes the
+	// rotation lock reserved at that envelope's version, sets
 	// current_envelope_id when current is non-empty and above the current version, moves
 	// op's run to runState when non-empty, and applies lock to the lock held by op. One
 	// transaction (§4.3 rule 7, §4.5). Receipts that are all already stored change nothing
@@ -711,6 +712,13 @@ func (v vaultStore) Complete(ctx context.Context, op, accountID string, rs []*St
 				if _, err := tx.ExecContext(ctx, v.s.rebind(`UPDATE rotation_runs SET state = 'aborted', updated_at = ?
 WHERE account_id = ? AND state <> 'release_authorized' AND secret_version = (SELECT secret_version FROM secret_envelopes WHERE envelope_id = ?)`),
 					time.Now().UTC(), accountID, r.EnvelopeID); err != nil {
+					return err
+				}
+				// The rotation that reserved the aborted envelope's version holds no lock
+				// past it. Normally that lock is the aborting run's own, or an enrollment has
+				// displaced it; after a restore it can be one a later enrollment superseded.
+				if _, err := tx.ExecContext(ctx, v.s.rebind(`DELETE FROM rotation_locks WHERE account_id = ? AND kind = 'rotation'
+ AND secret_version = (SELECT secret_version FROM secret_envelopes WHERE envelope_id = ?)`), accountID, r.EnvelopeID); err != nil {
 					return err
 				}
 			}

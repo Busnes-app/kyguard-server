@@ -105,3 +105,36 @@ func TestHistoryEnvelopesRaiseTheCounter(t *testing.T) {
 		t.Fatalf("chain: %+v, %v", c, err)
 	}
 }
+
+// An abort releases the rotation lock that reserved its envelope's version, as a restore can
+// leave one a later enrollment superseded, and no lock at another version (security review
+// of #38).
+func TestAnAbortReleasesOnlyItsEnvelopesRotationLock(t *testing.T) {
+	v, acct := vaultAccount(t)
+	ctx := context.Background()
+	ver, err := v.Reserve(ctx, acct, "stuck", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.PutEnvelope(ctx, "stuck", &StoredEnvelope{EnvelopeID: "e1", AccountID: acct, SecretVersion: ver, EnvelopeKind: "managed", Digest: "d1", Envelope: []byte(`{"v":1}`)}); err != nil {
+		t.Fatal(err)
+	}
+	abort := func(seq uint64, prev, digest string) {
+		t.Helper()
+		r := &StoredReceipt{EnvelopeID: "e1", ReceiptSeq: seq, ReceiptType: "abort", OperationID: "enr", Digest: digest, PrevReceiptHash: prev, Receipt: []byte(digest)}
+		if err := v.Complete(ctx, "enr", acct, []*StoredReceipt{r}, "", "", LockKeep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	abort(1, zeroHash, "h1") // the enrollment's superseding abort, from reconciliation
+	if op, _, _ := v.Lock(ctx, acct); op != "" {
+		t.Fatalf("superseded lock %q kept", op)
+	}
+	if _, err := v.Reserve(ctx, acct, "next", 0); err != nil {
+		t.Fatal(err)
+	}
+	abort(2, "h1", "h2")
+	if op, _, _ := v.Lock(ctx, acct); op != "next" {
+		t.Fatalf("lock at another version: %q", op)
+	}
+}
