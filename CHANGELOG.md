@@ -13,6 +13,8 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- Update the shared web styles and theme assets to ky-ui 0.13.0 and rebuild the embedded frontend.
+
 - Run CI for GitHub merge-queue candidates, including SQLite builds and tests.
 
 ### Upgrade impact
