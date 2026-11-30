@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Busnes-app/kyguard-server/internal/broker"
 	"github.com/Busnes-app/kyguard-server/internal/broker/brokerrig"
+	"github.com/Busnes-app/kyguard-server/internal/cptrust"
 	"github.com/Busnes-app/kyguard-server/internal/pqcrypto"
+	"github.com/Busnes-app/kyguard-server/internal/pqcrypto/pqtest"
+	"github.com/Busnes-app/kyguard-server/internal/store"
 )
 
 // reconnect dials the restored Control Plane and points m at it.
@@ -158,6 +163,112 @@ func TestAnUnheldRestoreStillReconciles(t *testing.T) {
 	}
 	if a := r.cpAccount(); a.CurrentEnvelopeID != envelopeID(t, v2.NewEnvelope) || r.cpLock() != "" {
 		t.Fatalf("reconciled: %+v, lock %q", a, r.cpLock())
+	}
+}
+
+func TestRestoreTwoPoolsAcrossCustodianReplacement(t *testing.T) {
+	for _, order := range []struct {
+		name  string
+		first int
+	}{{"pool1-first", 0}, {"pool2-first", 1}} {
+		t.Run(order.name, func(t *testing.T) {
+			ctx := context.Background()
+			first := newRig(t)
+			cp := first.cp
+			cp.Pool = pqtest.UUID()
+			if err := cp.Store.Guard().CreatePool(ctx, &store.BrokerPool{ID: string(cp.Pool), Name: "pool2", CreatedAt: time.Now()}, nil); err != nil {
+				t.Fatal(err)
+			}
+			second := brokerrig.NewWithCP(t, cp, brokerrig.Options{Connector: newTarget(initialPassword), Password: initialPassword})
+			rigs := []*brokerrig.Rig{first.Rig, second}
+			snap := cp.Snapshot()
+			wantEnvelope := map[pqcrypto.UUID]string{}
+
+			for _, r := range rigs {
+				a := r.CPAccount()
+				raw, digest := cp.Dep.SSHTarget(t, r.Pol.AccountID, pqcrypto.UUID(a.AssetID), "db2.example.test", 22, "svc", pqcrypto.HexID(strings.Repeat("cd", 32)))
+				if err := cp.Store.Vault().PutTargetDescriptor(ctx, string(digest), a.ID, raw); err != nil {
+					t.Fatal(err)
+				}
+				p := *r.Pol
+				p.Signatures, p.Epoch, p.TargetDescriptorDigest = nil, 2, digest
+				cp.Submit(cp.Dep.Signed(t, &p))
+				r.Pol = &p
+				r.Seed()
+				wantEnvelope[p.AccountID] = r.CPAccount().CurrentEnvelopeID
+			}
+			key, err := pqcrypto.GenerateSigningKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cs := &pqcrypto.CustodianSetManifest{
+				Header:    cp.Dep.Header(pqcrypto.TypeCustodianSet, pqcrypto.ScopeDeployment, cp.Dep.ID, 2),
+				Threshold: 1, Custodians: []pqcrypto.Custodian{{CustodianID: pqtest.UUID(), SigPub: key.Public()}},
+			}
+			cp.Submit(cp.Dep.Signed(t, cs))
+
+			var machines []*broker.Machine
+			for _, r := range rigs {
+				m := r.Machine()
+				defer m.J.Close()
+				if err := m.Sync(ctx); err != nil {
+					t.Fatal(err)
+				}
+				machines = append(machines, m)
+			}
+			cp.Restore(snap, true)
+			replica := cptrust.New(cp.Store)
+			assertPolicy := func(r *brokerrig.Rig, epoch pqcrypto.Counter) {
+				t.Helper()
+				if err := replica.View(ctx, func(tr *pqcrypto.Trust) error {
+					p, _ := tr.Policy(r.Pol.AccountID)
+					if p == nil || p.Epoch != epoch || tr.CustodianSet().Epoch != 2 {
+						t.Errorf("expected active policy epoch %s with Custodian epoch 2", epoch)
+					}
+					d, err := pqcrypto.ObjDigest(r.Pol)
+					if err != nil || tr.PolicyByDigest(d.Hex()) == nil {
+						t.Errorf("replica lacks verified policy history: %v", err)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, i := range []int{order.first, 1 - order.first} {
+				r, m := rigs[i], machines[i]
+				if err := cp.Dial(r.B); err != nil {
+					t.Fatal(err)
+				}
+				m.CP = broker.NewChannelCP(r.B.Conn)
+				if err := m.Sync(ctx); err != nil {
+					t.Fatalf("pool %d sync: %v", i+1, err)
+				}
+				a := r.CPAccount()
+				if a.ReconcilePending || a.CurrentVersion != 2 || a.HighestSecretVersion != 2 || a.CurrentEnvelopeID != wantEnvelope[r.Pol.AccountID] {
+					t.Fatalf("pool %d: restored account %+v", i+1, a)
+				}
+				if chain, err := cp.Store.Vault().Chain(ctx, a.ID, a.CurrentEnvelopeID); err != nil || len(chain.Receipts) != 2 {
+					t.Fatalf("pool %d: restore did not recover both receipts: %v", i+1, err)
+				}
+				if _, err := cp.Store.Vault().TargetDescriptor(ctx, string(r.Pol.TargetDescriptorDigest)); err != nil {
+					t.Fatal(err)
+				}
+				assertPolicy(r, 2)
+				if i == order.first {
+					waiting := rigs[1-i]
+					assertPolicy(waiting, 1)
+					if _, err := cp.Store.Vault().TargetDescriptor(ctx, string(waiting.Pol.TargetDescriptorDigest)); !errors.Is(err, store.ErrNotFound) {
+						t.Fatalf("peer descriptor before its broker reconnected: %v", err)
+					}
+					if a := waiting.CPAccount(); !a.ReconcilePending || a.CurrentVersion != 1 {
+						t.Fatalf("peer account released early: %+v", a)
+					}
+					if err := cp.Store.Vault().Reconciled(ctx, string(waiting.Pol.AccountID), 1, "", ""); !errors.Is(err, store.ErrReconcilePending) {
+						t.Fatalf("finishing before the staged policy was active: %v", err)
+					}
+				}
+			}
+		})
 	}
 }
 

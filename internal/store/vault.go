@@ -412,8 +412,19 @@ func (v vaultStore) raise(ctx context.Context, tx *sql.Tx, accountID string, ver
 
 func (v vaultStore) Reconciled(ctx context.Context, accountID string, reported uint64, health, reason string) error {
 	return v.s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := v.s.lockManifests(ctx, tx); err != nil {
+			return err
+		}
 		if _, err := v.lockAccount(ctx, tx, accountID); err != nil {
 			return err
+		}
+		var pending int
+		err := tx.QueryRowContext(ctx, v.s.rebind(`SELECT pending FROM trust_manifests WHERE type = 'policy' AND scope_id = ? ORDER BY seq DESC LIMIT 1`), accountID).Scan(&pending)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if pending != 0 {
+			return ErrReconcilePending
 		}
 		if err := v.raise(ctx, tx, accountID, reported); err != nil {
 			return err
@@ -423,7 +434,7 @@ func (v vaultStore) Reconciled(ctx context.Context, accountID string, reported u
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, v.s.rebind(`UPDATE accounts SET reconcile_pending = 0 WHERE id = ?`), accountID)
+		_, err = tx.ExecContext(ctx, v.s.rebind(`UPDATE accounts SET reconcile_pending = 0 WHERE id = ?`), accountID)
 		return err
 	})
 }
@@ -1064,7 +1075,7 @@ func (v vaultStore) MirrorLease(ctx context.Context, l *Lease) error {
 				return err
 			}
 			var cur string
-			err := tx.QueryRowContext(ctx, v.s.rebind(`SELECT digest FROM trust_manifests WHERE type = 'policy' AND scope_id = ? ORDER BY seq DESC LIMIT 1`), l.AccountID).Scan(&cur)
+			err := tx.QueryRowContext(ctx, v.s.rebind(`SELECT CASE WHEN pending = 0 THEN digest ELSE '' END FROM trust_manifests WHERE type = 'policy' AND scope_id = ? ORDER BY seq DESC LIMIT 1`), l.AccountID).Scan(&cur)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}

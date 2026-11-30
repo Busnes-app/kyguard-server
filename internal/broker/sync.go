@@ -31,7 +31,7 @@ func (m *Machine) Sync(ctx context.Context) error {
 	defer m.mu.Unlock()
 	var accounts []pqcrypto.UUID
 	var req brokerproto.SyncRequest
-	listed := map[manifestKey]pqcrypto.Counter{} // the highest epoch the Control Plane holds
+	listed := map[manifestKey]listedManifest{}
 	uploaded := false
 	for {
 		s, err := m.CP.Sync(ctx, req)
@@ -39,16 +39,16 @@ func (m *Machine) Sync(ctx context.Context) error {
 			return err
 		}
 		for _, raw := range s.Manifests {
-			if o, _, err := pqcrypto.DecodeManifest(raw); err == nil {
+			if o, d, err := pqcrypto.DecodeManifest(raw); err == nil {
 				h := pqcrypto.HeaderOf(o)
 				k := manifestKey{h.Type, h.Scope.ID}
-				if h.Epoch < listed[k] {
+				if h.Epoch < listed[k].epoch {
 					// The Control Plane lists each scope's epochs in rising order; an older
 					// one after a newer one is a rollback.
 					m.alert("refused %s manifest from the Control Plane: %v", h.Type, pqcrypto.ErrRollback)
 					continue
 				}
-				listed[k] = h.Epoch
+				listed[k] = listedManifest{h.Epoch, slices.Contains(s.PendingPolicies, d.Hex())}
 				if rec := m.Trust.Lookup(h.Type, h.Scope.ID); rec != nil && h.Epoch < rec.Epoch {
 					continue // history the broker has moved past; uploadManifests sends what is missing
 				}
@@ -59,7 +59,11 @@ func (m *Machine) Sync(ctx context.Context) error {
 		}
 		if len(s.Manifests) == 0 && !uploaded {
 			uploaded = true
-			if m.uploadManifests(ctx, listed) {
+			sent, err := m.uploadManifests(ctx, listed)
+			if err != nil {
+				return err
+			}
+			if sent {
 				continue // read this page again: the uploads may place accounts in the pool
 			}
 		}
@@ -89,11 +93,14 @@ type manifestKey struct {
 	scope pqcrypto.UUID
 }
 
-// uploadManifests sends, in acceptance order, every manifest the broker holds above the
-// epoch the Control Plane listed for it, with the descriptors its policies pin (§3.7). A
-// refusal is alerted, not returned, so account sync still runs. It reports whether it sent
-// anything.
-func (m *Machine) uploadManifests(ctx context.Context, listed map[manifestKey]pqcrypto.Counter) bool {
+type listedManifest struct {
+	epoch   pqcrypto.Counter
+	pending bool
+}
+
+// uploadManifests replays missing history in acceptance order, then account sync can
+// reconcile under the correct policy. An owning broker also retries a staged policy.
+func (m *Machine) uploadManifests(ctx context.Context, listed map[manifestKey]listedManifest) (bool, error) {
 	var batches []brokerproto.ManifestsRequest
 	var req brokerproto.ManifestsRequest
 	budget := brokerproto.SyncBudget
@@ -101,15 +108,20 @@ func (m *Machine) uploadManifests(ctx context.Context, listed map[manifestKey]pq
 		if rec.Epoch == 1 && (rec.Type == pqcrypto.TypeCustodianSet || rec.Type == pqcrypto.TypeRecoveryKey) {
 			continue // the bundle's own, which the Control Plane holds as the broker does
 		}
-		if e, ok := listed[manifestKey{rec.Type, rec.ScopeID}]; ok && e >= rec.Epoch {
-			continue
+		known := listed[manifestKey{rec.Type, rec.ScopeID}]
+		p, isPolicy := rec.Manifest.(*pqcrypto.PolicyManifest)
+		if known.epoch >= rec.Epoch {
+			if known.epoch != rec.Epoch || !known.pending || !isPolicy {
+				continue
+			}
+			pool := m.Trust.Pool(p.PoolID)
+			if pool == nil || pool.Active() == nil || pool.Active().BrokerID != m.ID {
+				continue
+			}
 		}
 		var desc []byte
-		if p, ok := rec.Manifest.(*pqcrypto.PolicyManifest); ok {
+		if isPolicy {
 			desc = m.J.Descriptor(p.TargetDescriptorDigest)
-			if desc == nil && p.AccountKind == pqcrypto.KindManaged {
-				continue // another pool's, which its own broker restores with the descriptor
-			}
 		}
 		size := encodedLen(rec.Canonical) + encodedLen(desc)
 		if size > budget && len(req.Manifests) > 0 {
@@ -127,13 +139,13 @@ func (m *Machine) uploadManifests(ctx context.Context, listed map[manifestKey]pq
 	for _, b := range batches {
 		if err := m.CP.Manifests(ctx, b); err != nil {
 			m.alert("the Control Plane refused manifests it is missing: %v", err)
-			return false
+			return false, err
 		}
 	}
 	if len(batches) > 0 {
 		m.alert("the Control Plane is behind the broker's manifests (%v); uploaded what it lacks", pqcrypto.ErrRollback)
 	}
-	return len(batches) > 0
+	return len(batches) > 0, nil
 }
 
 // encodedLen is the base64url size of b plus JSON framing.

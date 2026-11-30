@@ -44,7 +44,12 @@ type Options struct {
 // New builds a rig and syncs the broker once.
 func New(t *testing.T, o Options) *Rig {
 	t.Helper()
-	cp := brokertest.NewCP(t)
+	return NewWithCP(t, brokertest.NewCP(t), o)
+}
+
+// NewWithCP builds a rig in cp's selected pool.
+func NewWithCP(t *testing.T, cp *brokertest.CP, o Options) *Rig {
+	t.Helper()
 	b := cp.PairBroker()
 	cp.AdmitPool(1, b.Member(pqcrypto.StatusActive))
 	if err := cp.Dial(b); err != nil {

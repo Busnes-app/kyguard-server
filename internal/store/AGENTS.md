@@ -11,7 +11,7 @@ Owns data models, store interfaces (`UserStore`, `SessionStore`, `GroupStore`, `
   `HoldRestoredAccounts` consumes `RestoreHoldSetting` and holds every managed account in a broker pool in one
   transaction. `Reserve` and `ReserveEnrollment` refuse a new allocation on a held account
   (`ErrReconcilePending`), and so does `PutTx`. Only `Reconciled` lifts the hold, after
-  raising the version counter. `PutHistory` stores a reconciled envelope without a lock
+  policy activation and raising the version counter. `PutHistory` stores a reconciled envelope without a lock
   and raises the counter to its version.
 - `Guard().BrowserKey` scopes encrypted user bundles to the user, issuer and subject.
   Migration 302 adds `browser_keys` to the snapshot and migration inventory.
@@ -61,8 +61,10 @@ Owns data models, store interfaces (`UserStore`, `SessionStore`, `GroupStore`, `
 
 - `Guard()` (`guard.go`) holds KyGuard's trust and broker tables (migration 100 in
   `migrations/kyguard_broker.go`; broker migrations take versions from 100): the bundle
-  (one row, never replaced), `trust_manifests` (append only, `seq` must be max+1),
-  pools, brokers, hashed pairing tokens and `operation_intents`. Every write audits inside
+  (one row, never replaced), the append-only verification sequence `trust_manifests`
+  (`seq` must be max+1), pools, brokers, hashed pairing tokens and `operation_intents`.
+  Migration 304 adds a pending flag to verified policy history. Activating the latest policy
+  requires its stored descriptor and the same lease fence as a live policy change. Every trust write audits inside
   its own transaction through `auditTx`, the one place the chained append replaces.
   `ClaimPairing` consumes a token by compare-and-swap on `consumed_at IS NULL` and expiry.
 

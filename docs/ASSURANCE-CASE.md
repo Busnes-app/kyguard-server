@@ -169,6 +169,9 @@ Plaintext leaves the process only inside a sealed `kycap/3`, and KyRecovery stay
 store. Unknown schemas are refused, never sealed in part. `restore` deletes
 every session (all bearer credentials minted before the capsule), turns deposits off and
 drops the replica fingerprint; restores go into an empty database and never write the old one.
+After restore, managed accounts stay held. A signed policy can enter verification history
+while the account is held, but only its pool's broker can activate it after the pinned
+descriptor is stored. The hold cannot clear while the latest policy is still staged.
 
 **Health probes.** `/livez` and `/readyz` are unauthenticated and answer only a status word
 (no error text, driver or version); readiness pings at most once a second behind a mutex,

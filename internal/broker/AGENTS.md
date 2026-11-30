@@ -44,10 +44,9 @@ the wire and TLS are `internal/brokerproto`'s.
   verify and extend the broker's copy.
 - Reconciliation (`sync.go`, §3.7). An older epoch the Control Plane lists before a newer
   one is history and is skipped. One listed after a newer one is a rollback and is alerted.
-  Before the account pages, the broker uploads every manifest above the Control Plane's
-  newest epoch for its scope, then reads that page again. A managed policy goes only with
-  its descriptor, so another pool's policy is left to that pool's broker. A refused upload
-  is alerted and sync goes on. The upload set (`withPending`) is the chain copy with an
+  Before the account pages, the broker replays missing manifests in journal order and
+  retries its pool's staged policies with the descriptors it has. A refused upload stops
+  sync before account reconciliation. The upload set (`withPending`) is the chain copy with an
   unacknowledged run's or enrollment's receipts merged in. It takes every chain the Control
   Plane returned as a strict prefix (`errBehind`, alerted), every chain above its current
   version it did not return, and every chain those pending receipts extend, never a

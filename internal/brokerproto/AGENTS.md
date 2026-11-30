@@ -53,11 +53,11 @@ Owns `/broker/v1/*`. It is never mounted on the main mux. Signed-object rules ar
 - Reconciliation (§3.7): `reconcile` verifies each uploaded chain as history
   (`EnvelopeContext{}`), refuses one that diverges from the store (`conflict`), stores a
   missing envelope with `PutHistory` and completes the new receipts per operation through
-  `outcome`, as `receipts` does. Only `Done` calls `Reconciled`. `manifests` goes through
-  `cptrust.Submit` outside `Trust.View`, which holds the same lock. A managed policy is
-  submitted only for an account of the uploading broker's pool, and only once its
-  descriptor is stored: already, or from the request after the policy passes `Check`.
-  Anything else is skipped, so no broker finds a current policy without its descriptor.
+  `outcome`, as `receipts` does. Only `Done` calls `Reconciled`. `manifests` replays in
+  signing order outside `Trust.View`, which holds the same lock. A managed policy for a
+  held account can be staged as verified history before its Custodian quorum retires.
+  Only the owning broker activates it, after storing the pinned descriptor. `sync` marks
+  staged policies for retry; `Reconciled` refuses to lift the hold while the latest is staged.
   `AccountState` carries `CurrentVersion` and `Reconcile`. A held account's `reserve` is
   refused as `reconcile_pending`.
 - Enrollment: `accept` is the §4.5 acceptance CAS; `enroll` is a push of the relayed

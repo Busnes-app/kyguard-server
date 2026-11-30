@@ -32,7 +32,7 @@ const Host = "127.0.0.1"
 
 // CP is the Control Plane side.
 type CP struct {
-	T     testing.TB
+	T     *testing.T
 	Store store.Store
 	Dep   *pqtest.Deployment
 	CA    *brokerproto.CA
@@ -233,7 +233,14 @@ func (c *CP) Snapshot() string {
 func (c *CP) Restore(snapshot string, held bool) {
 	c.T.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, config.DatabaseConfig{Driver: "sqlite", DSN: snapshot, AuditKey: testdb.AuditKey})
+	db := config.DatabaseConfig{Driver: "sqlite", DSN: snapshot, AuditKey: testdb.AuditKey}
+	if c.db.Driver == "postgres" {
+		db = testdb.Config(c.T)
+		if _, err := store.MigrateToPostgres(ctx, snapshot, db, false); err != nil {
+			c.T.Fatal(err)
+		}
+	}
+	st, err := store.Open(ctx, db)
 	if err != nil {
 		c.T.Fatal(err)
 	}
@@ -248,7 +255,7 @@ func (c *CP) Restore(snapshot string, held bool) {
 	}
 	c.L.CloseAll()
 	c.Srv.Close()
-	c.Store, c.db = st, config.DatabaseConfig{Driver: "sqlite", DSN: snapshot}
+	c.Store, c.db = st, db
 	c.L = &brokerproto.Listener{Store: st, Trust: cptrust.New(st), CA: c.CA, MinVersion: "0.1.0"}
 	c.Srv = c.Serve(Host)
 }

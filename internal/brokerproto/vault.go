@@ -115,6 +115,9 @@ func (l *Listener) sync(ctx context.Context, tr *pqcrypto.Trust, b *store.Broker
 		}
 		budget -= size
 		out.Manifests = append(out.Manifests, m.Manifest)
+		if m.Pending {
+			out.PendingPolicies = append(out.PendingPolicies, pqcrypto.HexID(m.Digest))
+		}
 	}
 	if len(out.Manifests) > 0 {
 		return out, nil // accounts come once every manifest is delivered
@@ -458,11 +461,8 @@ func (l *Listener) reconcileChain(ctx context.Context, tr *pqcrypto.Trust, accou
 	return nil
 }
 
-// manifests submits the verified manifests the Control Plane lacks, in the broker's order
-// (§3.7). A managed policy goes in only for an account of the broker's pool and only once
-// its descriptor is stored, so no broker finds a current policy without its descriptor:
-// another pool's policy waits for that pool's broker, and a failure between descriptor and
-// policy leaves the policy missing for the next upload.
+// manifests replays in journal order so a Custodian change cannot overtake a policy that
+// still needs its old quorum. Only the owning broker can activate a staged managed policy.
 func (l *Listener) manifests(ctx context.Context, b *store.Broker, body json.RawMessage) error {
 	var req ManifestsRequest
 	if err := decode(body, &req); err != nil {
@@ -477,52 +477,82 @@ func (l *Listener) manifests(ctx context.Context, b *store.Broker, body json.Raw
 		descs[d.Hex()] = raw
 	}
 	for _, raw := range req.Manifests {
-		if ok, err := l.policyDescriptor(ctx, b, raw, descs); err != nil || !ok {
-			if err != nil {
-				return err
-			}
-			continue
-		}
-		if _, _, err := l.Trust.Submit(ctx, raw, "broker:"+b.ID, ""); err != nil {
+		if err := l.replayManifest(ctx, b, raw, descs); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// policyDescriptor reports whether raw may be submitted, storing a managed policy's
-// descriptor first. Anything but a managed policy goes to Submit, which refuses what does
-// not verify.
-func (l *Listener) policyDescriptor(ctx context.Context, b *store.Broker, raw []byte, descs map[pqcrypto.HexID][]byte) (bool, error) {
-	if typ, _ := pqcrypto.PeekType(raw); typ != pqcrypto.TypePolicy {
-		return true, nil
-	}
+func (l *Listener) replayManifest(ctx context.Context, b *store.Broker, raw []byte, descs map[pqcrypto.HexID][]byte) error {
+	actor := "broker:" + b.ID
 	var p pqcrypto.PolicyManifest
-	if _, err := canonical.Decode(raw, &p); err != nil || p.AccountKind != pqcrypto.KindManaged {
-		return true, nil
+	if typ, _ := pqcrypto.PeekType(raw); typ != pqcrypto.TypePolicy {
+		_, _, err := l.Trust.Submit(ctx, raw, actor, "")
+		return err
+	}
+	if _, err := canonical.Decode(raw, &p); err != nil {
+		return err
+	}
+	if p.AccountKind != pqcrypto.KindManaged {
+		_, _, err := l.Trust.Submit(ctx, raw, actor, "")
+		return err
 	}
 	vs := l.Store.Vault()
-	if a, err := vs.GetAccount(ctx, string(p.AccountID)); err != nil || p.PoolID != pqcrypto.UUID(b.PoolID) || a.PoolID != b.PoolID {
-		return false, nil
+	a, err := vs.GetAccount(ctx, string(p.AccountID))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
 	}
+	if err != nil {
+		return err
+	}
+	if a.PoolID != string(p.PoolID) {
+		return nil
+	}
+	ready := false
+	if a.PoolID == b.PoolID {
+		ready, err = l.restoreDescriptor(ctx, &p, raw, descs[p.TargetDescriptorDigest])
+		if errors.Is(err, pqcrypto.ErrEquivocation) {
+			// Submit records the equivocation; never store a descriptor on this path.
+			if _, _, submitErr := l.Trust.Submit(ctx, raw, actor, ""); submitErr != nil {
+				return submitErr
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if !ready {
+		if a.ReconcilePending {
+			return l.Trust.StagePolicy(ctx, raw, actor)
+		}
+		return nil
+	}
+	rec, added, err := l.Trust.Submit(ctx, raw, actor, "")
+	if err != nil || added {
+		return err
+	}
+	digest := string(rec.Digest.Hex())
+	return l.Store.Guard().ActivatePolicy(ctx, a.ID, digest, string(p.TargetDescriptorDigest), &store.AuditRecord{
+		UserID: actor, Action: "trust.policy_activated", Resource: "policy:" + a.ID, Details: "digest=" + digest,
+	})
+}
+
+func (l *Listener) restoreDescriptor(ctx context.Context, p *pqcrypto.PolicyManifest, raw, desc []byte) (bool, error) {
+	vs := l.Store.Vault()
 	if _, err := vs.TargetDescriptor(ctx, string(p.TargetDescriptorDigest)); err == nil {
 		return true, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	desc := descs[p.TargetDescriptorDigest]
 	if desc == nil {
 		return false, nil
 	}
 	if td, _, _ := pqcrypto.DecodeTargetDescriptor(desc); td.AccountID != p.AccountID || td.DeploymentID != p.DeploymentID {
 		return false, nil
 	}
-	verified := false
-	if err := l.Trust.View(ctx, func(tr *pqcrypto.Trust) error {
-		verified = tr.Check(raw) == nil
-		return nil
-	}); err != nil || !verified {
-		return true, err // Submit reports why it does not verify
+	if err := l.Trust.View(ctx, func(tr *pqcrypto.Trust) error { return tr.Check(raw) }); err != nil {
+		return false, err
 	}
 	return true, vs.PutTargetDescriptor(ctx, string(p.TargetDescriptorDigest), string(p.AccountID), desc)
 }

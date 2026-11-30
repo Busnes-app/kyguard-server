@@ -162,8 +162,9 @@ type SyncRequest struct {
 // SyncReply is one page: manifests while any remain, then account IDs in order. Done is
 // set on the last page.
 type SyncReply struct {
-	Manifests []pqcrypto.B64  `json:"manifests"`
-	Accounts  []pqcrypto.UUID `json:"accounts"`
+	Manifests       []pqcrypto.B64   `json:"manifests"`
+	PendingPolicies []pqcrypto.HexID `json:"pending_policies,omitempty"`
+	Accounts        []pqcrypto.UUID  `json:"accounts"`
 	// AccountsNext, while not Done, is the AccountsAfter of the next page.
 	AccountsNext pqcrypto.UUID `json:"accounts_next,omitzero"`
 	Done         bool          `json:"done"`

@@ -13,6 +13,20 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- Recover signed policies and credential history across Custodian key changes, regardless of
+  which broker pool reconnects first. Each account stays held until its broker restores the
+  policy's target descriptor and reconciles its receipts.
+
+### Upgrade impact
+
+- The server adds a policy activation flag to the trust manifest table on startup. Upgrade
+  brokers with the server so they retry policies staged during recovery. For rollback, restore
+  the pre-upgrade database rather than running an older server on the migrated one.
+
+## b30479746f7600e7a62ae1195cf4312b6994a98b
+
+### Changes
+
 - Update the shared web styles and theme assets to ky-ui 0.13.0 and rebuild the embedded frontend.
 
 - Run CI for GitHub merge-queue candidates, including SQLite builds and tests.

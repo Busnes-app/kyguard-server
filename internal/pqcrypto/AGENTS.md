@@ -23,7 +23,9 @@ implements it and `docs/DECISIONS.md` records where the spec left a choice.
 - Both signature halves are always checked; either failing rejects.
 - `Trust` is the only way a manifest becomes trusted: `NewTrust` against the pinned
   fingerprint, then `Accept` in order. It holds state in memory; callers persist
-  `Records()` and replay them. Broker journal state (leases, rotations, quarantine) stays
+  `Records()` and replay them. The Control Plane can hide staged policies from `Policy`
+  without removing them from history or lowering the verification high-water mark.
+  Broker journal state (leases, rotations, quarantine) stays
   out of this package; `VerifyTx`, `VerifyEnvelope` and `Append` take it as context.
 - `New: true` in `EnvelopeContext`/`ReceiptContext` means new work (active signer, active
   recipients, persisted recovery epoch); `false` verifies history.
