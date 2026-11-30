@@ -51,6 +51,7 @@ type Server struct {
 	registered []Route
 	attemptsMu sync.Mutex
 	attempts   map[string]attemptWindow
+	attemptSeq uint64
 	powSpent   *auth.PoWSpent
 	// exempt is the office-network allowlist: environment plus admin setting.
 	exempt atomic.Pointer[netallow.List]
@@ -137,25 +138,13 @@ func (s *Server) WaitDetached() {
 }
 
 type attemptWindow struct {
-	count int
-	reset time.Time
+	count   int
+	reset   time.Time
+	lastUse uint64
 }
 
-// attemptsCap bounds the limiter map. Unauthenticated callers influence the keys, so the map
-// is itself attack surface. At the cap we evict, never refuse: refusing every unknown key
-// would let one caller fill the map and lock every new client out of login.
-//
-// The trade-off: memory is bounded, but an attacker who fills the map shortens other clients'
-// windows, since an evicted counter starts again from zero. That weakens throttling while the
-// attack runs; it never locks anyone out, which is the failure mode worth avoiding.
-//
-// Eviction is deliberately blind to how much of a window is left. Picking the entry nearest to
-// expiry would always sacrifice the shortest windows first, so a caller minting keys with a
-// long window could keep the one-minute login counter from ever reaching its limit. Every key
-// is therefore equally likely to go. The real defence is that keys carry no unbounded
-// caller-supplied bytes (the login account key holds a fixed-length hash of the name) and every
-// key-minting route sits behind the per-client window, so filling the map costs an attacker
-// many clients (IPv6 /64s).
+// At the cap we evict, never refuse: a full map must not lock new clients out of login.
+// An evicted counter starts over, so keep recently used windows regardless of their duration.
 const attemptsCap = 10000
 
 func NewServer(cfg *config.Config, st store.Store) *Server {
@@ -207,12 +196,14 @@ func (s *Server) reserveAttempt(ctx context.Context, key string, limit int, wind
 			}
 		}, ok, err
 	}
-	now := time.Now()
 	s.attemptsMu.Lock()
+	now := time.Now()
 	if _, known := s.attempts[key]; !known && len(s.attempts) >= attemptsCap {
 		s.makeRoom(now)
 	}
 	entry := bumpWindow(s.attempts[key], now, window)
+	s.attemptSeq++
+	entry.lastUse = s.attemptSeq
 	s.attempts[key] = entry
 	s.attemptsMu.Unlock()
 	return func() {
@@ -235,22 +226,22 @@ func (s *Server) allowAttempt(key string, limit int, window time.Duration) bool 
 	return err == nil && ok // fail closed; never fall back to a replica-local allowance
 }
 
-// makeRoom frees a slot for a new key: it drops every expired window, and if the map is still
-// full it drops one live entry chosen at random, never the one nearest expiry. Caller holds
-// attemptsMu. The scan is O(attemptsCap) and only runs for a new key while the map is full;
-// 10 000 entries is microseconds.
+// makeRoom runs under attemptsMu. A per-account reservation must not displace the
+// per-client window that just admitted it when there are older live windows to evict.
 func (s *Server) makeRoom(now time.Time) {
+	var oldestKey string
+	var oldestUse uint64
 	for candidate, w := range s.attempts {
 		if now.After(w.reset) {
 			delete(s.attempts, candidate)
+			continue
+		}
+		if oldestUse == 0 || w.lastUse < oldestUse {
+			oldestKey, oldestUse = candidate, w.lastUse
 		}
 	}
 	if len(s.attempts) >= attemptsCap {
-		// Go randomises map iteration, so the first entry is an unbiased victim.
-		for candidate := range s.attempts {
-			delete(s.attempts, candidate)
-			break
-		}
+		delete(s.attempts, oldestKey)
 	}
 }
 

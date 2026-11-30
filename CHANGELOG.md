@@ -13,6 +13,17 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- Keep login throttling effective for recently active clients when the SQLite rate limiter is full.
+
+### Upgrade impact
+
+- The limiter fix needs no configuration change or migration. If upgrading from before
+  `5d14ce8`, also follow the broker upgrade and database rollback guidance below.
+
+## 5d14ce8a35d436b9c5509ed6105548f09b8bb100
+
+### Changes
+
 - Recover signed policies and credential history across Custodian key changes, regardless of
   which broker pool reconnects first. Each account stays held until its broker restores the
   policy's target descriptor and reconciles its receipts.

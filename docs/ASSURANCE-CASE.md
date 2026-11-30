@@ -118,8 +118,9 @@ Out of scope: an attacker who runs code on the host or holds both the database a
 ## Residual risk
 
 - **SQLite rate limits/replay records are per process**; SQLite is restricted to one local
-  server. PostgreSQL coordinates admission and CAPTCHA spending atomically across replicas;
-  distributed source addresses still need edge admission controls.
+  server. When the limiter is full and nothing has expired, admitting a new key can reset
+  the least recently used live window. PostgreSQL coordinates admission and CAPTCHA spending
+  atomically across replicas; distributed source addresses still need edge admission controls.
 - **Application replicas do not make PostgreSQL highly available.** Its replication,
   failover and storage redundancy stay the operator's ([Replicas](REPLICAS.md)).
 - **A database writer can deny service** by editing the replica fingerprint (startup refuses)

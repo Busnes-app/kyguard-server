@@ -16,9 +16,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Busnes-app/ky-primitives/capsule"
@@ -452,8 +454,7 @@ func TestLoginLimiterKeyIsBounded(t *testing.T) {
 	}
 }
 
-// Eviction must not favour long windows. The per-client login window is a minute and the
-// per-account one fifteen, and a caller minting account keys would starve the shorter one.
+// New per-account windows must not displace the recently used per-client login window.
 func TestFullLimiterStillThrottlesLogin(t *testing.T) {
 	srv, st, _ := setupTestServer(t)
 	if st.Driver() == "postgres" {
@@ -468,7 +469,7 @@ func TestFullLimiterStillThrottlesLogin(t *testing.T) {
 
 	throttled := false
 	for i := 1; i <= 25; i++ {
-		// A fresh name each time mints a fresh account key, evicting something at random.
+		// A fresh name each time mints a fresh account key.
 		w := loginStatusFor(t, srv, "nobody-"+strconv.Itoa(i), "WrongPass123!", "192.0.2.9:41000")
 
 		if w.Code == http.StatusTooManyRequests {
@@ -485,6 +486,34 @@ func TestFullLimiterStillThrottlesLogin(t *testing.T) {
 	if !throttled {
 		t.Fatal("25 logins from one IP were never throttled")
 	}
+}
+
+func TestFullLimiterEvictsLeastRecentlyUsedWindow(t *testing.T) {
+	srv, _, _ := setupSQLiteServer(t)
+	synctest.Test(t, func(t *testing.T) {
+		const recent = "login:recent"
+		api.AllowAttemptForTest(srv, recent, 1, time.Minute)
+		for i := range api.AttemptsCapForTest - 1 {
+			api.AllowAttemptForTest(srv, "filler:"+strconv.Itoa(i), 1, 15*time.Minute)
+		}
+		if api.AllowAttemptForTest(srv, recent, 1, time.Minute) {
+			t.Fatal("the existing window was not exhausted")
+		}
+		for i := range 4 {
+			if !api.AllowAttemptForTest(srv, "new:"+strconv.Itoa(i), 1, 15*time.Minute) {
+				t.Fatal("a full limiter refused a new key")
+			}
+		}
+		keys := api.AttemptKeysForTest(srv)
+		if len(keys) != api.AttemptsCapForTest || !slices.Contains(keys, recent) {
+			t.Fatalf("want %d keys including the recently denied window, got %d keys", api.AttemptsCapForTest, len(keys))
+		}
+		for i := range 4 {
+			if key := "filler:" + strconv.Itoa(i); slices.Contains(keys, key) {
+				t.Errorf("old window %q was not evicted", key)
+			}
+		}
+	})
 }
 
 // Ten wrong passwords for one account from one client close that pair's window: the eleventh
