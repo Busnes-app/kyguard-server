@@ -12,7 +12,9 @@ Owns HTTP routing, request parsing, session cookie validation, CORS headers, and
   and includes the broker-pool history referenced by that account’s signed policies.
   The KyIdentity handoff reuses OIDC verification and always issues a pending session.
 - PostgreSQL uses shared security-window reservations and CAPTCHA spending; never fall
-  back to local allowances on storage errors. SQLite keeps its existing in-memory limits.
+  back to local allowances on storage errors. At the SQLite limiter cap, reclaim expired
+  windows first, then the least recently used live window. Count denials as use so a
+  new account window keeps the client window while older windows remain.
 - A successful login refunds only its original window. Office exemption decisions on
   PostgreSQL read the current stored list per request; diagnostic exemption counts stay local.
 - Broker pool, pairing-token and manifest routes live in `broker_handlers.go`. They use the

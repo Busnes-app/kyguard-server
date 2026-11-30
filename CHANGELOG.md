@@ -13,14 +13,23 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
-- The design spec plans a Resource Broker API, so custom brokers can reach systems the
-  standard broker cannot (Phase 1B). It also plans a limited per-host broker that reports
-  local Windows, Linux, MS SQL and PostgreSQL accounts and rotates them on its own host
-  (Phase 2). See [Design spec](docs/SPEC.md) §4.7, D.11 and D.12.
+- Make the required merge-queue check wait for every CI test job, including PostgreSQL.
 
 ### Upgrade impact
 
-- None. This release changes only the design spec; the server and broker are unchanged.
+- This CI-only change requires no operator action, configuration change, or migration.
+  If upgrading from before `5d14ce8`, follow the broker upgrade and database rollback guidance below.
+
+## 012c69bfc28cd8d35d8c9472c5b6cff5d67fe52b
+
+### Changes
+
+- Keep login throttling effective for recently active clients when the SQLite rate limiter is full.
+
+### Upgrade impact
+
+- The limiter fix needs no configuration change or migration. If upgrading from before
+  `5d14ce8`, also follow the broker upgrade and database rollback guidance below.
 
 ## 5d14ce8a35d436b9c5509ed6105548f09b8bb100
 
