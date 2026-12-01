@@ -33,10 +33,10 @@ services:
     # backupWaitTimeout (10s for an interrupted backup to record its outcome). Docker's
     # default is 10s.
     stop_grace_period: 30s
-    # /readyz is 503 while the database is unreachable or the server is draining. busybox wget
-    # is in the image; no extra binary.
+    # /readyz is 503 while the database is unreachable or the server is draining. The image
+    # has no shell or wget: the binary asks its own /readyz on loopback KY_PORT.
     healthcheck:
-      test: ["CMD", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      test: ["CMD", "/app/kyguard-server", "healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 3

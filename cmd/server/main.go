@@ -58,6 +58,11 @@ func main() {
 				log.Fatal(err)
 			}
 			return
+		case "healthcheck":
+			if err := healthcheck(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "version":
 			fmt.Println("kyguard-server v0.1.0 (KyGuard PAM Control Plane)")
 			return

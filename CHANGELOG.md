@@ -13,6 +13,28 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- The image is distroless (`gcr.io/distroless/static-debian12`, pinned by digest) instead of
+  Alpine: CA certificates and time zones, no shell, `apk`, `wget` or `sha256sum`. Builders
+  cross-compile, so an arm64 image needs no emulation.
+- `kyguard-server healthcheck [path]` asks the server on loopback `KY_PORT` (default `/readyz`)
+  and exits non-zero unless it answers 200. It is the image's `HEALTHCHECK` and the
+  health check in `docker-compose.yml`.
+
+### Upgrade impact
+
+- A Compose file with the old `wget` health check marks the new container unhealthy. Change it
+  to `["CMD", "/app/kyguard-server", "healthcheck"]` as in `docker-compose.yml`, together with
+  the image and never before it: an older image refuses the unknown `healthcheck` command.
+- `docker exec … sh` (and any other shell tool in the container) no longer works; CLI
+  subcommands (`docker exec <container> /app/kyguard-server …`) work as before.
+- The container still runs as root (0:0). Paths, volumes, ports, environment and the
+  entrypoint are unchanged, and existing data volumes open as before.
+- If upgrading from before `5d14ce8`, follow the broker upgrade and database rollback guidance below.
+
+## 9cbd2c50cba0f2c981512ccb05fd96776f1d28ac
+
+### Changes
+
 - The design spec plans a Resource Broker API for custom brokers (Phase 1B) and a
   per-host broker that reports and rotates local accounts (Phase 2). See
   [Design spec](docs/SPEC.md) §4.7, D.11 and D.12.
