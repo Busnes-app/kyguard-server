@@ -56,7 +56,7 @@ func TestARestoreHoldsAccountsUntilReconciled(t *testing.T) {
 		t.Fatalf("transaction: %v", err)
 	}
 
-	if err := v.Reconciled(ctx, acct, 7, "quarantined", "write_outcome_unknown"); err != nil {
+	if err := v.Reconciled(ctx, acct, 7, "quarantined", "write_outcome_unknown", ""); err != nil {
 		t.Fatal(err)
 	}
 	a, err := v.GetAccount(ctx, acct)
@@ -67,11 +67,64 @@ func TestARestoreHoldsAccountsUntilReconciled(t *testing.T) {
 		t.Fatalf("reserve after reconciliation: %d, %v", ver, err)
 	}
 	// A lower report never lowers the counter.
-	if err := v.Reconciled(ctx, acct, 2, "", ""); err != nil {
+	if err := v.Reconciled(ctx, acct, 2, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if a, _ := v.GetAccount(ctx, acct); a.HighestSecretVersion != 8 || a.Health != "quarantined" {
 		t.Fatalf("lowered: %+v", a)
+	}
+}
+
+// Reconciled keeps the lease the broker lists as open and closes one it does not as
+// closed_by_reconcile, audited once in the same transaction (§3.7).
+func TestReconciledClosesALeaseTheBrokerDoesNotList(t *testing.T) {
+	s, g := guardStoreFor(t)
+	v, acct := s.Vault(), "ac"
+	ctx := context.Background()
+	if err := v.CreateAsset(ctx, &Asset{ID: "as", Name: "host"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.CreateAccount(ctx, &Account{ID: acct, AssetID: "as", Name: "svc", AccountKind: "managed"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.AppendManifest(ctx, &TrustManifest{Seq: 1, Type: "policy", ScopeID: acct, Epoch: 1, Digest: "p1", Manifest: []byte(`{"p":1}`), TargetDescriptor: "d1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := v.MirrorLease(ctx, &Lease{RequestID: "lease", AccountID: acct, BrokerID: "b", SecretVersion: 1, State: "rotation_pending",
+		PolicyDigest: "p1", TargetDescriptorDigest: "d1", OpenedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	audited := func() int {
+		t.Helper()
+		recs, _, err := s.Audit().ListAuditRecords(ctx, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, r := range recs {
+			if r.Action == "lease.closed_by_reconcile" && r.Resource == "lease:lease" {
+				n++
+			}
+		}
+		return n
+	}
+	if err := v.Reconciled(ctx, acct, 1, "", "", "lease"); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := v.GetLease(ctx, "lease"); err != nil || l.State != "rotation_pending" || audited() != 0 {
+		t.Fatalf("listed lease: %+v, %v", l, err)
+	}
+	for range 2 {
+		if err := v.Reconciled(ctx, acct, 1, "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l, err := v.GetLease(ctx, "lease"); err != nil || l.State != "closed" || l.CloseReason != "closed_by_reconcile" || audited() != 1 {
+		t.Fatalf("unlisted lease: %+v, %v, audited %d", l, err, audited())
+	}
+	if err := s.Audit().VerifyAuditChain(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 

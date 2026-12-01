@@ -52,7 +52,8 @@ the wire and TLS are `internal/brokerproto`'s.
   version it did not return, and every chain those pending receipts extend, never a
   diverging one. The broker reconciles when that set is not empty, when the Control Plane
   holds the account (`AccountState.Reconcile`), or when its version counter is below the
-  broker's. The last `reconcile` request is `Done` and lifts the hold.
+  broker's. The last `reconcile` request is `Done`, names the open lease (if any) and lifts
+  the hold.
 - Scheduler (`schedule.go`, §3.4, §4.4): `Tick` evaluates each account's signed schedule by
   the broker's clock and runs only the latest outstanding occurrence (due in the past and
   after the floor `max(last consumed due, policy persisted at, current commit)`). An
