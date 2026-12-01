@@ -13,6 +13,19 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- The design spec plans a Resource Broker API for custom brokers (Phase 1B) and a
+  per-host broker that reports and rotates local accounts (Phase 2). See
+  [Design spec](docs/SPEC.md) §4.7, D.11 and D.12.
+
+### Upgrade impact
+
+- The spec update changes no server or broker behavior and requires no operator action.
+  If upgrading from before `5d14ce8`, follow the broker upgrade and database rollback guidance below.
+
+## 6b7e07ca44b036e1c23ce88efe76b5fb39d366f9
+
+### Changes
+
 - Make the required merge-queue check wait for every CI test job, including PostgreSQL.
 
 ### Upgrade impact

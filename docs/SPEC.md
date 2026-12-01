@@ -1,6 +1,6 @@
 # KyGuard — Privileged Access Management Design Specification
 
-> Status: v2.5 draft. The council-signed v2.4 cryptographic and broker contracts carry forward. The owner specified API-first SaaS delivery and the KyIdentity keyring for browser users.
+> Status: v2.6 draft. The council-signed v2.4 cryptographic and broker contracts carry forward. The owner specified API-first SaaS delivery, the KyIdentity keyring for browser users, a Resource Broker API for custom brokers and a limited per-host broker.
 > Product: KyGuard (browser vault, `kyguard-server`, `kyguard-broker`).
 > Foundation: `ky_server_base` and `ky-primitives`, both on default branch `master`. Claims about them cite `origin/master` paths and identifiers. The base builds with `toolchain go1.27.4` (`ky_server_base/go.mod`).
 
@@ -21,8 +21,10 @@ Owner requirements and where they land:
 | SSH rotation | 1A | §4.4 |
 | Vaulted / listed / managed traffic light | 1A | §8.1 |
 | Simple reporting with user attributes | 1A | §8.2, §8.3 |
+| Resource Broker API, so custom brokers reach systems the standard broker cannot (a Windows broker cannot run on a Linux host) | 1B | §4.7, D.11 |
 | Calling scripts on targets and brokers | 1C | §4.7, D.3 |
 | A scripting language for SSH, JSON and other systems (TypeScript) | 1C | §4.7, D.3 |
+| A minimal per-host broker that reports local accounts (Windows, Linux, MS SQL, PostgreSQL) and updates credentials on its own server | 2 | §4.7, D.12 |
 | Session proxy and recording | 3 | §5, D.4 |
 | JIT permissions like Entitle | 4 | §6, D.5 |
 
@@ -341,10 +343,12 @@ The enrolled envelope is current and is the baseline for the next rotation. It c
 ### 4.6 Stop after first authentication failure (Phase 1A, normative)
 The broker verifies the current credential before every rotation (the pre-mutation `P_old` bind or login) and before every checkout delivery (§3.6). A deterministic authentication failure there (AD `52e`, SSH authentication denied) stops after that one attempt, sets health `auth_failed` and quarantines the account; enrollment failures are handled by §4.5. The broker never retries a credential, because one attempt may use up the target's remaining lockout allowance. A failed `P_new` probe is handled by §4.3 and quarantines.
 
-### 4.7 Later connectors and scripting
+### 4.7 Later brokers, connectors and scripting
 - Windows broker, Kerberos and multi-DC (Phase 1B): a Windows Service broker with TPM/DPAPI key sealing, Kerberos `kpasswd`, and replication checks across domain controllers before dependencies are touched. D.2.
 - SQL connectors, functional accounts and dependencies (Phase 1B): MS SQL, PostgreSQL (`sslmode=verify-full` only) and Oracle rotation; functional accounts for delegated reset; ordered dependency updates completed before `release`. D.2.
+- Resource Broker API and custom brokers (Phase 1B): no one broker build reaches every system. A Windows-only API cannot be called from a Linux host, and some targets need a vendor SDK, an appliance protocol or an isolated network segment. The broker side of the Control Plane becomes a published, versioned API: pairing, the `/broker/v1/channel` messages, the signed objects of §3 and the broker duties of §3.5, §3.7 and §4.1–§4.6. A custom broker that implements it pairs with a one-time secret, passes the independent fingerprint check (§3.2 rule 4) and is admitted by a Custodian-signed pool manifest, exactly like `kyguard-broker`. It gets the same trust and no more: plaintext for its own pools only. Its pool manifest entry lists the connector types it serves, and the Control Plane and the broker refuse any descriptor outside that list. D.11.
 - Scripting and calling scripts (Phase 1C): TypeScript scripts, run in QuickJS-NG on `wazero` inside the broker, rotate JSON/REST, SSH and other systems through Broker-owned opaque secret handles; secret-bearing remote commands and broker-local executables are governed as privileged code. D.3.
+- Per-host broker (Phase 2): a minimal broker installed on one Windows or Linux machine. It reports that machine's local accounts (operating-system accounts and the logins of local MS SQL and PostgreSQL instances) and, once Custodians admit it, rotates those accounts and updates the local services and tasks that use them. It reaches only its own host, through operating-system APIs, loopback and local sockets, and has no scripting, session proxy, JIT or remote connector. Until it is admitted it can only report: it is never a recipient and receives no work. D.12.
 
 ## 5. Session proxy and recording (Phase 3)
 Requirement: users reach targets through the broker without seeing the credential, over SSH/SFTP and RDP, with recordings sealed to designated auditor keys and the recovery key, never readable by the Control Plane. `checkout_mode: "proxy_only"` becomes valid in this phase, and the `proxy_session` and `playback_or_shadow` actions and the `auditor` recipient type are added then. D.4.
@@ -430,7 +434,7 @@ The three classes always cover 100% of active accounts. Decommissioned accounts 
 One query function builds the authorized dataset: accounts the caller may view (all for admins; otherwise accounts the caller owns or is listed on in the policy), each with class, health, account attributes and owner attributes. One classifier (§8.1) and one filter implementation (equality on attributes, class, health, pool) serve the dashboard, `GET /api/reports/scorecard?format=json` and `format=csv`. Exports include attribute columns and are audited.
 
 ### 8.4 Later reporting
-Phase 2 adds discovery scans and CSV/JSON import (discovered accounts land Red), more attribute types and entities with materialized inheritance, sensitivity labels, a visual report builder, scheduled reports and PDF. Phase 5 adds SIEM streaming and compliance evidence packs. D.10.
+Phase 2 adds discovery scans, per-host broker reports of local accounts (D.12) and CSV/JSON import (discovered and reported accounts land Red), more attribute types and entities with materialized inheritance, sensitivity labels, a visual report builder, scheduled reports and PDF. Phase 5 adds SIEM streaming and compliance evidence packs. D.10.
 
 ## 9. Repository, data and recovery
 ### 9.1 Repository layout (Phases 0 and 1A)
@@ -543,6 +547,7 @@ Result of the single signing authority: a compromised Control Plane can deny ser
 5. TOTP is the local factor for break-glass and step-up; SAML and password-only bootstrap removed (§7).
 6. Traffic light by rotation evidence, health separate (§8.1). Base backup path on both drivers, gated on the recovery manifest (§9.4).
 7. Later: TypeScript on QuickJS-NG/`wazero` in Phase 1C (D.3); direct-to-broker proxy with sealed recording in Phase 3 (D.4); JIT under signed ceilings in Phase 4 (D.5).
+8. Brokers other than `kyguard-broker` speak the published Resource Broker API and are paired, admitted and confined to their pools exactly like it (D.11). The per-host broker reaches only its own host; without Custodian admission it can only report (D.12).
 
 ## 13. Roadmap
 ### Phase 0 — Foundation
@@ -609,15 +614,15 @@ Acceptance tests. Connector tests run in CI against Samba AD (LDAPS) with `min-p
 14. Restore then rotate: restore the Control Plane from a capsule taken before the last rotation; the broker uploads its newer chain, the Control Plane raises its version counter, and the next rotation succeeds without reusing a `secret_version`. Three more cases: a policy manifest signed after the capsule is re-uploaded and enforced; a broker paired after the capsule is refused; a capsule taken before an ambiguous write restores the open intent and its probe status, and the account ends verified or quarantined; a capsule holding an open lease whose cleanup released after the snapshot has that lease closed as `closed_by_reconcile`.
 
 ### Later phases (summary)
-- Phase 1B, SQL, Windows and dependencies: Windows Service broker, Kerberos, multi-DC checks, functional accounts, MS SQL, PostgreSQL and Oracle connectors, dependency updates. §4.7, D.2.
+- Phase 1B, SQL, Windows and dependencies: Windows Service broker, Kerberos, multi-DC checks, functional accounts, MS SQL, PostgreSQL and Oracle connectors, dependency updates, and the Resource Broker API with its broker kit and conformance suite. §4.7, D.2, D.11.
 - Phase 1C, scripting and browser compiler: TypeScript engine, JSON/REST connector, calling scripts on targets and brokers, browser compiler. §4.7, D.3, D.9.
-- Phase 2, discovery and reporting: discovery, import, full attributes, report builder, schedules, PDF. §8.4, D.10.
+- Phase 2, discovery and reporting: discovery, import, per-host broker, full attributes, report builder, schedules, PDF. §4.7, §8.4, D.10, D.12.
 - Phase 3, session proxy and recording. §5, D.4.
 - Phase 4, JIT. §6, D.5.
 - Phase 5, enterprise hardening: SIEM, compliance packs, DB wire and web proxies, multi-broker pools, external audit anchor, recovery-key migration. D.1, D.7, D.8.
 
 ## Appendix D — Deferred design notes (non-normative for Phase 0/1A)
-These carry forward the v1.9 and v2.0 design for later phases, compressed. Each is re-specified normatively when its phase is planned.
+These carry forward the v1.9 and v2.0 design for later phases, compressed; D.11 and D.12 are new in v2.6. Each is re-specified normatively when its phase is planned.
 
 ### D.0 Signing authority
 - v2.0 split accounts into Tier-0 (Custodian-signed) and standard (signed by a Control Plane `governance_pubkey`), with standard schedules triggered by a `MaintenanceAuthorization` under a `maintenance_pubkey`. v2.1 removed all three from Phase 0/1A, because any Control-Plane-held key able to widen disclosure breaks the end-to-end promise.
@@ -631,7 +636,7 @@ These carry forward the v1.9 and v2.0 design for later phases, compressed. Each 
 - Offboarding: a departing standing recipient flips accounts to `exposed`; rotate immediately where `auto_rotate_on_offboard`, otherwise in the maintenance window.
 
 ### D.2 Windows broker, Kerberos and SQL connectors (Phase 1B)
-- Windows Service broker with TPM/DPAPI-sealed keys; recommended for AD, services, tasks, IIS and SQL Windows auth. Crash-dump policy in §4.1.
+- Windows Service broker with TPM/DPAPI-sealed keys, built on the broker kit (D.11); recommended for AD, services, tasks, IIS and SQL Windows auth. Crash-dump policy in §4.1.
 - AD: Kerberos `kpasswd`; delegated reset through a functional account; multi-DC replication check before dependencies; FGPP discovery; gMSA awareness. Never treat a successful NTLM login with `P_old` as abort evidence (NTLM accepts the previous password for `OldPasswordAllowedPeriod`).
 - Functional accounts: acyclic references from assets and pools; gMSA, keytab, client certificate, self-rotation or dual-account rotation.
 - MS SQL (`go-mssqldb`): `ALTER LOGIN`, contained users, `PasswordLastSetTime` baseline, AG secondaries as dependent targets.
@@ -689,3 +694,25 @@ These carry forward the v1.9 and v2.0 design for later phases, compressed. Each 
 - Visual report builder; scheduled reports re-checked against the owner's current rights and paused on offboarding; PDF.
 - SIEM (syslog over TLS, CEF/LEEF/JSON, webhooks), compliance evidence packs with audit-chain proofs.
 - Additional SCIM user attributes (`location`, `cost_center`, `employee_number`).
+
+### D.11 Resource Broker API and custom brokers (Phase 1B)
+- Contract: the pairing request and response, the channel handshake and messages of `internal/brokerproto`, the signed object formats of §3, and the broker duties of §3.5, §3.7 and §4.1–§4.6. It is published with JSON schemas and versioned in the channel handshake. The Control Plane states the protocol versions it accepts beside `min_broker_version` (§4.1). A change to any message's meaning is a new version.
+- Broker kit: the standard broker's journal, verification, rotation machine, scheduler, leases and channel client, published as a Go module. A broker built on the kit supplies only connectors, through the interface `kyguard-broker` already uses: log in with the current credential, read a baseline, change the credential (calling the journal commit immediately before the new password is sent), verify with the new one, and optionally report password age. This is the supported way to build a custom broker; the Windows broker (D.2) uses it too.
+- Independent implementations in other languages must pass the golden vectors (§3.8) and the broker conformance suite. The suite runs the Phase 1A broker acceptance tests against a test Control Plane and fake targets. It covers the kill points of §4.3, refusal of rolled-back manifests and chains (§3.7), one probe per intent, stop after first authentication failure (§4.6), and restore then rotate. A kit-built broker runs it against its connectors. The operator runs the suite before Custodians sign; the Control Plane cannot prove what code a broker runs.
+- Manifest and descriptor: each `BrokerPoolManifest` member gains `connector_types` (signed) and `implementation` (name and version reported at pairing, shown to Custodians, not trusted). Every broker's `pair` command prints both with the fingerprint for the §3.2 rule 4 check. Custom connector types are namespaced (`x-<vendor>-<name>`). Their `connector_config` is opaque JSON pinned by the descriptor digest and shown decoded when Custodians sign the policy.
+- Honest boundary: a custom broker sees its own pools' plaintext, as every broker does (§2). A faulty or hostile one can leak, lose or lock out those credentials. It cannot act for another pool, and nothing it signs is accepted outside its pool, because the Control Plane, brokers and clients check every object against §3. Give each custom broker its own pool.
+- Not in scope: third-party code loaded into `kyguard-broker` (scripting is D.3), and different implementations sharing a pool (one broker per pool until D.1).
+
+### D.12 Per-host broker (Phase 2)
+- Purpose: inventory and rotation of local credentials that a network broker cannot or should not reach: local administrator and service accounts, local database logins, and the services, scheduled tasks and IIS app pools on the same host that use them. It is built on the broker kit (D.11) and packaged as a Windows Service and a Linux systemd unit.
+- Limits, enforced in code rather than configuration:
+  - Outbound only, to the broker listener; no inbound port.
+  - Its only targets are its own host: the local account API on Windows, `chpasswd` and shadow metadata on Linux, MS SQL over shared memory or loopback, and PostgreSQL over its Unix socket. Pairing binds the host's identity into its certificate, and the Control Plane and the host broker refuse any descriptor that names another host.
+  - A fixed connector set. No scripting engine, session proxy, JIT grant, scan of other hosts or arbitrary command.
+  - Database access only through local trust (Windows integrated authentication, PostgreSQL peer authentication) or a KyGuard-managed functional account; never a password in a configuration file.
+  - The host's package manager (MSI, signed package repository) installs and updates it; it never updates itself.
+- Report-only mode, the default after pairing: its certificate role is `host_reporter`. The Control Plane accepts only signed `report` messages from it and sends it no transaction, envelope or nudge. It holds no credential.
+- Managed mode: a Custodian-signed pool manifest admits it, with local connector types only. It then rotates and releases its host's accounts under §4.2–§4.6 and updates their local dependencies before `release`, in the dependency order of D.2.
+- Reports carry metadata only: account name and SID or UID; enabled or locked; privileged membership (local Administrators, `sudo` or `wheel`, `sysadmin`, PostgreSQL superuser or `CREATEROLE`); password last set; expiry settings; and last logon where the host records it. A report never carries a hash, verifier, key or secret. The Control Plane treats a report as an unverified claim by that host: it adds or updates listed (Red) accounts and flags accounts missing from the latest report. A report never changes a vaulted or managed account's policy, envelope or schedule. Reports are sent daily and on change, with a size cap.
+- Fleet pairing: an admin with fresh step-up creates a host enrollment token. It is stored hashed, has a use limit and an expiry, can be revoked, and pairs report-only host brokers and nothing else, so each host still pairs with a secret. A leaked token lets an attacker register fake hosts that add Red inventory noise, but never reaches a credential. Managed mode still needs a Custodian signature for each host broker.
+- Open, for an owner decision when Phase 2 is planned: how Custodians admit host brokers at fleet scale without rubber-stamping, for example one manifest admitting a reviewed batch, each broker bound to its host and receiving only its host's accounts.
