@@ -15,6 +15,18 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 - Refresh lucide-react from `1.77.0` to `1.84.0` and rebuild the embedded frontend from the updated lockfile.
 
+- Retain the merged CodeQL `v4.39.5` action pins, with workflow permissions and triggers unchanged.
+
+### Upgrade impact
+
+- No database, account, key or configuration migration. Existing rollout and broker upgrade requirements remain in the archived source summary below.
+
+## fd8f3601590771798d59ee6e321b9f1a072b868a
+
+### Changes
+
+- Refresh the pinned CodeQL actions from `v4.39.4` to `v4.39.5`; workflow permissions and triggers are unchanged.
+
 ### Upgrade impact
 
 - No database, account, key or configuration migration. Existing rollout and broker upgrade requirements remain in the archived source summary below.
