@@ -19,7 +19,7 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 - `kyguard-server healthcheck [path]` asks the server on loopback `KY_PORT` (default `/readyz`)
   and exits non-zero unless it answers 200. It is the image's `HEALTHCHECK` and the
   health check in `docker-compose.yml`.
-- This source also includes the already-shipped frontend tool and bundle refresh, SQLite `v1.63.0`, and CodeQL action pins. See the archived main releases below.
+- This source also includes the already-shipped Lucide `1.84.0` runtime and frontend tool updates, rebuilt web bundle, SQLite `v1.63.0`, and CodeQL action pins. See the archived main releases below.
 
 ### Upgrade impact
 
@@ -31,6 +31,22 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 - The container still runs as root (0:0). Paths, volumes, ports, environment and the
   entrypoint are unchanged, and existing data volumes open as before.
 - The earlier broker upgrade and database rollback guidance still applies; see the archived source notes below.
+
+## cc1c4985333c5f6d16d49469c991823bf34e81d3
+
+### Changes
+
+- Refresh lucide-react from `1.77.0` to `1.84.0` and rebuild the embedded frontend from the updated lockfile.
+
+- Build with the merged frontend tool updates, including Vite `8.4.0` and Vitest `5.1.2`.
+
+- Retain the merged CodeQL `v4.39.5` action pins, with workflow permissions and triggers unchanged.
+
+- Retain the merged SQLite `v1.63.0` update and its exact upstream-required libc `v1.80.1` runtime pairing.
+
+### Upgrade impact
+
+- No database, account, key or configuration migration. Existing rollout and broker upgrade requirements remain in the archived source summary below.
 
 ## 77e150896bf160fb45da7e0c3ced6421501ab990
 
