@@ -19,6 +19,7 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 - `kyguard-server healthcheck [path]` asks the server on loopback `KY_PORT` (default `/readyz`)
   and exits non-zero unless it answers 200. It is the image's `HEALTHCHECK` and the
   health check in `docker-compose.yml`.
+- This source also includes the already-shipped SQLite `v1.63.0` update and CodeQL action pins; see the archived main release below.
 
 ### Upgrade impact
 
@@ -30,6 +31,18 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 - The container still runs as root (0:0). Paths, volumes, ports, environment and the
   entrypoint are unchanged, and existing data volumes open as before.
 - The earlier broker upgrade and database rollback guidance still applies; see the archived source notes below.
+
+## af1763d6abafdd1d52a9c7a1738d3d9db9252a2f
+
+### Changes
+
+- Refresh SQLite from `v1.62.0` to `v1.63.0`, retaining its upstream-required libc `v1.80.1` and coupled runtime dependencies.
+
+- Retain the merged CodeQL `v4.39.5` action pins, with workflow permissions and triggers unchanged.
+
+### Upgrade impact
+
+- No database, account, key or configuration migration. Existing rollout and broker upgrade requirements remain in the archived source summary below.
 
 ## fd8f3601590771798d59ee6e321b9f1a072b868a
 
