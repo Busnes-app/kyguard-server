@@ -195,13 +195,15 @@ type AccountState struct {
 
 // ReconcileRequest uploads, in version order and within SyncBudget per request, the
 // broker's chains the Control Plane lacks or holds shorter. The last request has Done: it
-// raises the version counter to HighestVersion, sets the health and lifts the hold.
+// raises the version counter to HighestVersion, sets the health, closes every lease but
+// Lease (the broker's open lease, if any) as closed_by_reconcile and lifts the hold.
 type ReconcileRequest struct {
 	AccountID      pqcrypto.UUID    `json:"account_id"`
 	Chains         []ChainState     `json:"chains"`
 	HighestVersion pqcrypto.Counter `json:"highest_version"`
 	Health         string           `json:"health,omitzero"`
 	Reason         string           `json:"reason,omitzero"`
+	Lease          pqcrypto.UUID    `json:"lease,omitzero"`
 	Done           bool             `json:"done,omitzero"`
 }
 

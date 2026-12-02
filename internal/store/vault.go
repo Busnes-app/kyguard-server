@@ -75,8 +75,10 @@ type VaultStore interface {
 	// envelope under its ID, version or digest is ErrConflict.
 	PutHistory(ctx context.Context, e *StoredEnvelope) error
 	// Reconciled ends a broker's reconciliation of the account: the version counter rises to
-	// reported, a non-empty health is set, and the hold is lifted, in one transaction.
-	Reconciled(ctx context.Context, accountID string, reported uint64, health, reason string) error
+	// reported, a non-empty health is set, any non-closed lease other than lease (the
+	// broker's open lease, or "") is closed as closed_by_reconcile and audited, and the hold
+	// is lifted, in one transaction (§3.7).
+	Reconciled(ctx context.Context, accountID string, reported uint64, health, reason, lease string) error
 	// PutEnvelope stores a sealed candidate under op's lock at the reserved version. Storing
 	// the same bytes again is a no-op.
 	PutEnvelope(ctx context.Context, op string, e *StoredEnvelope) error
@@ -411,7 +413,7 @@ func (v vaultStore) raise(ctx context.Context, tx *sql.Tx, accountID string, ver
 	return err
 }
 
-func (v vaultStore) Reconciled(ctx context.Context, accountID string, reported uint64, health, reason string) error {
+func (v vaultStore) Reconciled(ctx context.Context, accountID string, reported uint64, health, reason, lease string) error {
 	return v.s.inTx(ctx, func(tx *sql.Tx) error {
 		if err := v.s.lockManifests(ctx, tx); err != nil {
 			return err
@@ -432,6 +434,19 @@ func (v vaultStore) Reconciled(ctx context.Context, accountID string, reported u
 		}
 		if health != "" {
 			if _, err := tx.ExecContext(ctx, v.s.rebind(`UPDATE accounts SET health = ?, health_reason = ? WHERE id = ?`), health, reason, accountID); err != nil {
+				return err
+			}
+		}
+		// The one-open-lease index leaves at most one to close.
+		var closed string
+		err = tx.QueryRowContext(ctx, v.s.rebind(`UPDATE checkout_leases SET state = 'closed', close_reason = 'closed_by_reconcile', updated_at = ?
+ WHERE account_id = ? AND state <> 'closed' AND request_id <> ? RETURNING request_id`), time.Now().UTC(), accountID, lease).Scan(&closed)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			if err := v.s.auditTx(ctx, tx, &AuditRecord{UserID: "system", Action: "lease.closed_by_reconcile", Resource: "lease:" + closed, Details: "account=" + accountID}); err != nil {
 				return err
 			}
 		}

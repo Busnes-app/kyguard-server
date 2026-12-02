@@ -13,6 +13,21 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- After a restore, a checkout lease that the backup holds open but whose cleanup rotation
+  finished later is closed as `closed_by_reconcile` and audited when its broker reconnects.
+  The account can then be checked out again.
+
+### Upgrade impact
+
+- No migration or configuration change. Upgrade brokers with the server: an older broker
+  does not report its open lease, so reconciling with it closes that lease on the server
+  while the broker still enforces it. If upgrading from before `5d14ce8`, follow the
+  broker upgrade and database rollback guidance below.
+
+## 9cbd2c50cba0f2c981512ccb05fd96776f1d28ac
+
+### Changes
+
 - The design spec plans a Resource Broker API for custom brokers (Phase 1B) and a
   per-host broker that reports and rotates local accounts (Phase 2). See
   [Design spec](docs/SPEC.md) §4.7, D.11 and D.12.

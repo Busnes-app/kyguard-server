@@ -11,7 +11,9 @@ Owns data models, store interfaces (`UserStore`, `SessionStore`, `GroupStore`, `
   `HoldRestoredAccounts` consumes `RestoreHoldSetting` and holds every managed account in a broker pool in one
   transaction. `Reserve` and `ReserveEnrollment` refuse a new allocation on a held account
   (`ErrReconcilePending`), and so does `PutTx`. Only `Reconciled` lifts the hold, after
-  policy activation and raising the version counter. `PutHistory` stores a reconciled envelope without a lock
+  policy activation and raising the version counter. In the same transaction it closes any
+  non-closed lease other than the one the broker lists as `closed_by_reconcile` and audits
+  it (`lease.closed_by_reconcile`). `PutHistory` stores a reconciled envelope without a lock
   and raises the counter to its version. A new abort receipt in `Complete` deletes the
   rotation lock reserved at its envelope's version, so a restored lock that a later
   enrollment superseded does not outlive reconciliation; enrollment locks are left to

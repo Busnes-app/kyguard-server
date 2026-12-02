@@ -53,7 +53,8 @@ Owns `/broker/v1/*`. It is never mounted on the main mux. Signed-object rules ar
 - Reconciliation (§3.7): `reconcile` verifies each uploaded chain as history
   (`EnvelopeContext{}`), refuses one that diverges from the store (`conflict`), stores a
   missing envelope with `PutHistory` and completes the new receipts per operation through
-  `outcome`, as `receipts` does. Only `Done` calls `Reconciled`. `manifests` replays in
+  `outcome`, as `receipts` does. Only `Done` calls `Reconciled`, with the lease the broker
+  names as open; any other is closed as `closed_by_reconcile`. `manifests` replays in
   signing order outside `Trust.View`, which holds the same lock. A managed policy for a
   held account can be staged as verified history before its Custodian quorum retires.
   Only the owning broker activates it, after storing the pinned descriptor. `sync` marks

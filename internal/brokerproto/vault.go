@@ -373,7 +373,8 @@ func outcome(r *pqcrypto.EnvelopeReceipt, current, runState *string, lock *store
 // (§3.7). Each chain verifies as history and must extend what the store holds; its new
 // receipts are completed per operation exactly as receipts would have, so the current
 // envelope, run states and the locks they release follow from them alone. Done raises the
-// version counter, sets the health and lifts the hold.
+// version counter, sets the health, closes any lease the broker no longer lists as open and
+// lifts the hold.
 func (l *Listener) reconcile(ctx context.Context, tr *pqcrypto.Trust, b *store.Broker, body json.RawMessage) error {
 	var req ReconcileRequest
 	if err := decode(body, &req); err != nil {
@@ -391,7 +392,7 @@ func (l *Listener) reconcile(ctx context.Context, tr *pqcrypto.Trust, b *store.B
 	if !req.Done {
 		return nil
 	}
-	return l.Store.Vault().Reconciled(ctx, a.ID, uint64(req.HighestVersion), req.Health, req.Reason)
+	return l.Store.Vault().Reconciled(ctx, a.ID, uint64(req.HighestVersion), req.Health, req.Reason, string(req.Lease))
 }
 
 func (l *Listener) reconcileChain(ctx context.Context, tr *pqcrypto.Trust, account string, c ChainState) error {
