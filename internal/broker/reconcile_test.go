@@ -263,7 +263,7 @@ func TestRestoreTwoPoolsAcrossCustodianReplacement(t *testing.T) {
 					if a := waiting.CPAccount(); !a.ReconcilePending || a.CurrentVersion != 1 {
 						t.Fatalf("peer account released early: %+v", a)
 					}
-					if err := cp.Store.Vault().Reconciled(ctx, string(waiting.Pol.AccountID), 1, "", ""); !errors.Is(err, store.ErrReconcilePending) {
+					if err := cp.Store.Vault().Reconciled(ctx, string(waiting.Pol.AccountID), 1, "", "", ""); !errors.Is(err, store.ErrReconcilePending) {
 						t.Fatalf("finishing before the staged policy was active: %v", err)
 					}
 				}
@@ -303,6 +303,108 @@ func TestRestoreReleasesASupersededRotationLock(t *testing.T) {
 	}
 	if a := r.account(m); a.Run.State != broker.StateReleaseAuthorized || a.Run.SecretVersion != 4 {
 		t.Fatalf("next rotation %+v", a.Run)
+	}
+}
+
+// §13 1A acceptance test 14, last case: the capsule holds a lease in rotation_pending and its
+// cleanup's intent; the cleanup released after the snapshot. Reconciliation completes the
+// intent from the broker's receipts and closes the lease the broker no longer lists as
+// closed_by_reconcile, audited, so the next checkout's lease is mirrored.
+func TestRestoreClosesALeaseWhoseCleanupReleased(t *testing.T) {
+	c := newCheckoutRig(t)
+	ctx := context.Background()
+	co := c.open(3600)
+	if err := c.m.Checkin(ctx, co.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	pop, _ := co.Proof(c.challenge(co.RequestID), pqcrypto.PurposeCheckin)
+	if err := c.m.Proof(ctx, co.RequestID, pop); err != nil {
+		t.Fatal(err)
+	}
+	var snapshot string
+	c.m.CP = &brokerrig.WrapCP{ControlPlane: c.CPW, OnIntent: func(ctx context.Context, raw []byte) error {
+		err := c.CPW.Intent(ctx, raw)
+		snapshot = c.cp.Snapshot()
+		return err
+	}}
+	if err := c.m.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.m.CP = c.CPW
+	cleanup := c.account(c.m).Run
+	if l := c.account(c.m).Lease; snapshot == "" || l.State != broker.LeaseClosed || cleanup.State != broker.StateReleaseAuthorized {
+		t.Fatalf("cleanup %+v, lease %+v", cleanup, l)
+	}
+	acct := string(c.pol.AccountID)
+
+	c.cp.Restore(snapshot, true)
+	v := c.cp.Store.Vault()
+	if l, err := v.GetLease(ctx, string(co.RequestID)); err != nil || l.State != broker.LeaseRotationPending {
+		t.Fatalf("restored lease %+v, %v", l, err)
+	}
+	if run, err := v.GetRun(ctx, acct, string(cleanup.OperationID)); err != nil || run.State != broker.StateMutating {
+		t.Fatalf("restored intent %+v, %v", run, err)
+	}
+	c.reconnect(c.m)
+	if err := c.m.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := v.GetLease(ctx, string(co.RequestID)); err != nil || l.State != broker.LeaseClosed || l.CloseReason != "closed_by_reconcile" {
+		t.Fatalf("reconciled lease %+v, %v", l, err)
+	}
+	if run, err := v.GetRun(ctx, acct, string(cleanup.OperationID)); err != nil || run.State != broker.StateReleaseAuthorized {
+		t.Fatalf("reconciled intent %+v, %v", run, err)
+	}
+	if a := c.cpAccount(); a.ReconcilePending || a.CurrentVersion != 2 || c.cpLock() != "" {
+		t.Fatalf("reconciled: %+v, lock %q", a, c.cpLock())
+	}
+	recs, _, err := c.cp.Store.Audit().ListAuditRecords(ctx, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audited := 0
+	for _, r := range recs {
+		if r.Action == "lease.closed_by_reconcile" && r.Resource == "lease:"+string(co.RequestID) {
+			audited++
+		}
+	}
+	if audited != 1 {
+		t.Fatalf("closed_by_reconcile audited %d times", audited)
+	}
+
+	next := c.open(3600)
+	if l, err := v.GetLease(ctx, string(next.RequestID)); err != nil || l.State != broker.LeaseActive {
+		t.Fatalf("next lease %+v, %v", l, err)
+	}
+}
+
+// A lease the broker still holds open survives reconciliation, and its cleanup later closes
+// it as usual.
+func TestRestoreKeepsALeaseTheBrokerHoldsOpen(t *testing.T) {
+	c := newCheckoutRig(t)
+	ctx := context.Background()
+	co := c.open(3600)
+	c.cp.Restore(c.cp.Snapshot(), true)
+	c.reconnect(c.m)
+	if err := c.m.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v := c.cp.Store.Vault()
+	if l, err := v.GetLease(ctx, string(co.RequestID)); err != nil || l.State != broker.LeaseActive || c.cpAccount().ReconcilePending {
+		t.Fatalf("reconciled lease %+v, %v", l, err)
+	}
+	if err := c.m.Checkin(ctx, co.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	pop, _ := co.Proof(c.challenge(co.RequestID), pqcrypto.PurposeCheckin)
+	if err := c.m.Proof(ctx, co.RequestID, pop); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.m.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := v.GetLease(ctx, string(co.RequestID)); err != nil || l.CloseReason != "closed_by_release" {
+		t.Fatalf("cleaned up lease %+v, %v", l, err)
 	}
 }
 

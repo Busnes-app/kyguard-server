@@ -96,7 +96,7 @@ func TestEnrollmentRoutes(t *testing.T) {
 	if op, _, _ := st.Vault().Lock(ctx, string(acct)); op != "" {
 		t.Fatal("a held account took the lock")
 	}
-	if err := st.Vault().Reconciled(ctx, string(acct), 0, "", ""); err != nil {
+	if err := st.Vault().Reconciled(ctx, string(acct), 0, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	w := postJSON(srv, user, base, reserve(alice, reqID))

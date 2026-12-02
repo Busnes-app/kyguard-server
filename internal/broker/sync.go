@@ -410,8 +410,8 @@ func (m *Machine) adoptChain(a *Account, c brokerproto.ChainState) (bool, error)
 // receipts of a run or enrollment it has not acknowledged merged in: every chain it
 // returned behind that copy, every chain above its current version it did not return, and
 // every chain those pending receipts extend. They go in version order within SyncBudget per
-// request; the last request carries the version high-water mark and health and lifts the
-// hold (§3.7). Nothing is sent when the Control Plane is neither held nor behind.
+// request; the last request carries the version high-water mark, health and open lease and
+// lifts the hold (§3.7). Nothing is sent when the Control Plane is neither held nor behind.
 func (m *Machine) reconcile(ctx context.Context, id pqcrypto.UUID, cp *cpView, seen pqcrypto.Counter) error {
 	a, err := m.J.Account(id)
 	if err != nil {
@@ -447,6 +447,9 @@ func (m *Machine) reconcile(ctx context.Context, id pqcrypto.UUID, cp *cpView, s
 		req.Chains = append(req.Chains, brokerproto.ChainState{Envelope: c.Envelope, Receipts: c.Receipts})
 	}
 	req.Done, req.Health, req.Reason = true, a.Health, a.HealthReason
+	if a.Lease.Open() {
+		req.Lease = a.Lease.RequestID
+	}
 	if err := m.CP.Reconcile(ctx, req); err != nil {
 		return err
 	}

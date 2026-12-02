@@ -19,6 +19,9 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 - `kyguard-server healthcheck [path]` asks the server on loopback `KY_PORT` (default `/readyz`)
   and exits non-zero unless it answers 200. It is the image's `HEALTHCHECK` and the
   health check in `docker-compose.yml`.
+- After a restore, a checkout lease that the backup holds open but whose cleanup rotation
+  finished later is closed as `closed_by_reconcile` and audited when its broker reconnects.
+  The account can then be checked out again.
 
 ### Upgrade impact
 
@@ -29,7 +32,10 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
   subcommands (`docker exec <container> /app/kyguard-server …`) work as before.
 - The container still runs as root (0:0). Paths, volumes, ports, environment and the
   entrypoint are unchanged, and existing data volumes open as before.
-- If upgrading from before `5d14ce8`, follow the broker upgrade and database rollback guidance below.
+- The lease reconcile needs no migration or configuration change. Upgrade brokers with the server: an older broker
+  does not report its open lease, so reconciling with it closes that lease on the server
+  while the broker still enforces it. If upgrading from before `5d14ce8`, follow the
+  broker upgrade and database rollback guidance below.
 
 ## 9cbd2c50cba0f2c981512ccb05fd96776f1d28ac
 

@@ -609,6 +609,16 @@ Numbered separately: these came from the parallel crypto stack.
      broker it holds a pairing record for. A broker paired after the capsule is refused
      after a restore. Pair a new broker and admit it as a replacement; its accounts stay
      held until then. A paired broker whose admitting pool manifest was signed after the
-     capsule is admitted once that signed manifest is submitted again. Closing restored
-     leases and intents the broker no longer lists (`closed_by_reconcile`) is the next
-     release.
+     capsule is admitted once that signed manifest is submitted again. Decision 223
+     closes restored leases and intents the broker no longer lists.
+223. §3.7, §13 1A test 14 (`closed_by_reconcile`). The broker's last `reconcile` request
+     names its open checkout lease, if any. In the transaction that lifts the hold, the
+     Control Plane closes any other non-closed lease of the account as
+     `closed_by_reconcile` and audits it (`lease.closed_by_reconcile`). Intents need no
+     list: a broker ends a rotation run only with a receipt on its envelope (`release`,
+     `abort`, or the enrollment's `superseded_by_reenrollment` abort), and the Control
+     Plane returns that envelope as open, so reconciliation uploads its chain and
+     `Complete` closes the intent from signed receipts. An intent the broker still holds
+     open (an ambiguous write) stays open. A listed lease the Control Plane lacks, or holds
+     in an older state, is not mirrored again: the broker enforces its own lease, and its
+     closure reaches the Control Plane as usual.
