@@ -17,6 +17,20 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 - Retain the merged CodeQL `v4.39.5` action pins, with workflow permissions and triggers unchanged.
 
+- Retain the merged SQLite `v1.63.0` update and its exact upstream-required libc `v1.80.1` runtime pairing.
+
+### Upgrade impact
+
+- No database, account, key or configuration migration. Existing rollout and broker upgrade requirements remain in the archived source summary below.
+
+## af1763d6abafdd1d52a9c7a1738d3d9db9252a2f
+
+### Changes
+
+- Refresh SQLite from `v1.62.0` to `v1.63.0`, retaining its upstream-required libc `v1.80.1` and coupled runtime dependencies.
+
+- Retain the merged CodeQL `v4.39.5` action pins, with workflow permissions and triggers unchanged.
+
 ### Upgrade impact
 
 - No database, account, key or configuration migration. Existing rollout and broker upgrade requirements remain in the archived source summary below.
