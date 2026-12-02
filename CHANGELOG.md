@@ -15,6 +15,22 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 - Refresh lucide-react from `1.77.0` to `1.84.0` and rebuild the embedded frontend from the updated lockfile.
 
+- Build with the merged frontend tool updates, including Vite `8.4.0` and Vitest `5.1.2`.
+
+- Retain the merged CodeQL `v4.39.5` action pins, with workflow permissions and triggers unchanged.
+
+- Retain the merged SQLite `v1.63.0` update and its exact upstream-required libc `v1.80.1` runtime pairing.
+
+### Upgrade impact
+
+- No database, account, key or configuration migration. Existing rollout and broker upgrade requirements remain in the archived source summary below.
+
+## 77e150896bf160fb45da7e0c3ced6421501ab990
+
+### Changes
+
+- Refresh frontend build tools (Vite, Vitest and type packages) and rebuild the embedded frontend from the updated lockfile.
+
 - Retain the merged CodeQL `v4.39.5` action pins, with workflow permissions and triggers unchanged.
 
 - Retain the merged SQLite `v1.63.0` update and its exact upstream-required libc `v1.80.1` runtime pairing.
