@@ -19,9 +19,6 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 - `kyguard-server healthcheck [path]` asks the server on loopback `KY_PORT` (default `/readyz`)
   and exits non-zero unless it answers 200. It is the image's `HEALTHCHECK` and the
   health check in `docker-compose.yml`.
-- After a restore, a checkout lease that the backup holds open but whose cleanup rotation
-  finished later is closed as `closed_by_reconcile` and audited when its broker reconnects.
-  The account can then be checked out again.
 
 ### Upgrade impact
 
@@ -32,7 +29,29 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
   subcommands (`docker exec <container> /app/kyguard-server …`) work as before.
 - The container still runs as root (0:0). Paths, volumes, ports, environment and the
   entrypoint are unchanged, and existing data volumes open as before.
-- The lease reconcile needs no migration or configuration change. Upgrade brokers with the server: an older broker
+- The earlier broker upgrade and database rollback guidance still applies; see the archived source notes below.
+
+## fd8f3601590771798d59ee6e321b9f1a072b868a
+
+### Changes
+
+- Refresh the pinned CodeQL actions from `v4.39.4` to `v4.39.5`; workflow permissions and triggers are unchanged.
+
+### Upgrade impact
+
+- No database, account, key or configuration migration. Existing rollout and broker upgrade requirements remain in the archived source summary below.
+
+## 6488aa36a8e6bd2f70e41688c7284ce331cd6f44
+
+### Changes
+
+- After a restore, a checkout lease that the backup holds open but whose cleanup rotation
+  finished later is closed as `closed_by_reconcile` and audited when its broker reconnects.
+  The account can then be checked out again.
+
+### Upgrade impact
+
+- No migration or configuration change. Upgrade brokers with the server: an older broker
   does not report its open lease, so reconciling with it closes that lease on the server
   while the broker still enforces it. If upgrading from before `5d14ce8`, follow the
   broker upgrade and database rollback guidance below.
