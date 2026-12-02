@@ -378,16 +378,15 @@ func (p *project) containerWithIP(ip string) string {
 	return ""
 }
 
-// probe asks one replica from inside its own container (replicas publish no port).
+// probe asks one replica from inside its own container (replicas publish no port). The image
+// has no wget; the healthcheck subcommand exits 0 on 200 and names any other status.
 func (p *project) probe(id, path string) int {
-	out, err := p.run(nil, "docker", "exec", id, "wget", "-q", "-S", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:8080"+path)
-	for _, code := range []int{200, 503} {
-		if strings.Contains(out, fmt.Sprintf("HTTP/1.1 %d", code)) {
-			return code
-		}
-	}
+	out, err := p.run(nil, "docker", "exec", id, "/app/kyguard-server", "healthcheck", path)
 	if err == nil {
-		return 200
+		return http.StatusOK
+	}
+	if strings.Contains(out, path+": 503 ") {
+		return http.StatusServiceUnavailable
 	}
 	return 0
 }
@@ -718,7 +717,6 @@ func TestReplicaFailover(t *testing.T) {
 			t.Fatalf("backup-drill:\n%s", out)
 		}
 		p.must(nil, "docker", "exec", app, "/app/kyguard-server", "export-capsule", "-out", "/tmp/e2e.kycap")
-		p.must(nil, "docker", "exec", app, "rm", "/tmp/e2e.kycap")
 	})
 
 	step("AC20 database paused, then stopped", func(t *testing.T) {

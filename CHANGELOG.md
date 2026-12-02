@@ -13,6 +13,29 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- The image is distroless (`gcr.io/distroless/static-debian12`, pinned by digest) instead of
+  Alpine: CA certificates and time zones, no shell, `apk`, `wget` or `sha256sum`. Builders
+  cross-compile, so an arm64 image needs no emulation.
+- `kyguard-server healthcheck [path]` asks the server on loopback `KY_PORT` (default `/readyz`)
+  and exits non-zero unless it answers 200. It is the image's `HEALTHCHECK` and the
+  health check in `docker-compose.yml`.
+- This source also includes the already-shipped Lucide `1.84.0` runtime and frontend tool updates, rebuilt web bundle, SQLite `v1.63.0`, and CodeQL action pins. See the archived main releases below.
+
+### Upgrade impact
+
+- A Compose file with the old `wget` health check marks the new container unhealthy. Change it
+  to `["CMD", "/app/kyguard-server", "healthcheck"]` as in `docker-compose.yml`, together with
+  the image and never before it: an older image refuses the unknown `healthcheck` command.
+- `docker exec … sh` (and any other shell tool in the container) no longer works; CLI
+  subcommands (`docker exec <container> /app/kyguard-server …`) work as before.
+- The container still runs as root (0:0). Paths, volumes, ports, environment and the
+  entrypoint are unchanged, and existing data volumes open as before.
+- The earlier broker upgrade and database rollback guidance still applies; see the archived source notes below.
+
+## cc1c4985333c5f6d16d49469c991823bf34e81d3
+
+### Changes
+
 - Refresh lucide-react from `1.77.0` to `1.84.0` and rebuild the embedded frontend from the updated lockfile.
 
 - Build with the merged frontend tool updates, including Vite `8.4.0` and Vitest `5.1.2`.

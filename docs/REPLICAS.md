@@ -35,7 +35,8 @@ check below verifies.
   work to record its outcome: 20 seconds, inside Compose's `stop_grace_period` (30s) and
   Kubernetes' default 30s grace.
 
-The base Compose service has a `/readyz` healthcheck (busybox `wget`, already in the image).
+The base Compose service has a `/readyz` healthcheck (`/app/kyguard-server healthcheck`; the
+image has no shell or `wget`).
 
 ## Add replicas
 

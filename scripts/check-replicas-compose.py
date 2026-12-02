@@ -71,7 +71,7 @@ for chain, image in [([], "ghcr.io/busnes-app/kyguard-server:latest"), (["docker
     assert [p["host_ip"] for p in proxy["ports"]] == ["127.0.0.1"], "proxy is publicly bound"
     assert proxy["networks"]["replicas"]["ipv4_address"] == required["KY_PROXY_IP"]
     assert json.loads(result.stdout)["networks"]["database"].get("internal") is True
-    assert app["healthcheck"]["test"][-1].endswith("/readyz")
+    assert app["healthcheck"]["test"] == ["CMD", "/app/kyguard-server", "healthcheck"]
     print("PASS replicas:", " + ".join(chain_files))
 
 edge = compose(files, base_env | required | {"KY_EDGE_TRUSTED_PROXIES": "172.31.250.1/32"})

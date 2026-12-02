@@ -112,6 +112,13 @@ When the user requests a durable behavior change, record it here or in the relev
   `docker-compose.static-ip.yml` overlay requires `KY_CONTAINER_IP` and `KY_NETWORK_SUBNET`.
   Preserve existing overlays when updating `COMPOSE_FILE`; the base keeps automatic addressing.
 
+- The runtime image is distroless static (no shell, `apk`, `wget` or coreutils), running as
+  root (`USER 0:0`, as the Alpine image did). The server runs no external program; a new one
+  needs a static build copied from a digest-pinned image. Directories are made in a builder
+  stage and copied with `--chown`; the final stage has no `RUN`. Health checks (image, Compose,
+  `e2e` probes) run `/app/kyguard-server healthcheck [path]`, a loopback GET on `KY_PORT`
+  (default `/readyz`). Builder stages run on `$BUILDPLATFORM` and cross-compile for `$TARGETARCH`.
+
 ## Verification
 
 CI (`.github/workflows/ci.yml`) runs on pushes to `main`, non-draft pull requests, and merge-queue candidates:

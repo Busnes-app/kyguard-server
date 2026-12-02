@@ -348,7 +348,9 @@ jobs:
             "$base/api/auth/login" | grep -q '"authenticated":true'
 
           # Recreate against the same owned data, with no simultaneous writers.
-          before="$(docker exec ky_ci sha256sum /app/data/encryption.key)"
+          # The image has no shell or sha256sum: hash the key as docker cp streams it out.
+          keysum() { docker cp "$1:/app/data/encryption.key" - | tar -xO | sha256sum; }
+          before="$(keysum ky_ci)"
           docker stop ky_ci
           docker run -d --name ky_strong_ci --volumes-from ky_ci -p 127.0.0.1::8080 \
             -e KY_DB_DRIVER=sqlite \
@@ -359,7 +361,7 @@ jobs:
             kyguard-server:ci
           base="http://$(docker port ky_strong_ci 8080/tcp)"
           curl -sf -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors "$base/"
-          test "$(docker exec ky_strong_ci sha256sum /app/data/encryption.key)" = "$before"
+          test "$(keysum ky_strong_ci)" = "$before"
           curl -sf -D profile-headers.txt -X POST -H 'Content-Type: application/json' \
             -d '{"username":"admin","password":"'"$pass"'","totp_code":"'"$(totp "$secret" 1)"'"}' \
             "$base/api/auth/login" | grep -q '"authenticated":true'
@@ -367,7 +369,7 @@ jobs:
           docker exec ky_strong_ci /app/kyguard-server backup-drill > profile-drill.txt
           cat profile-drill.txt
           grep -q 'Status: *PASSED' profile-drill.txt
-          test "$(docker exec ky_strong_ci sha256sum /app/data/encryption.key)" = "$before"
+          test "$(keysum ky_strong_ci)" = "$before"
 
           if docker run --rm -e GODEBUG=fips140=on -e KY_ENV=production \
               -e KY_SESSION_SECRET=short kyguard-server:ci > profile-refusal.txt 2>&1; then
