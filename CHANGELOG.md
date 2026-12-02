@@ -13,6 +13,16 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- Refresh the pinned CodeQL actions from `v4.39.4` to `v4.39.5`; workflow permissions and triggers are unchanged.
+
+### Upgrade impact
+
+- No database, account, key or configuration migration. Existing rollout and broker upgrade requirements remain in the archived source summary below.
+
+## 6488aa36a8e6bd2f70e41688c7284ce331cd6f44
+
+### Changes
+
 - After a restore, a checkout lease that the backup holds open but whose cleanup rotation
   finished later is closed as `closed_by_reconcile` and audited when its broker reconnects.
   The account can then be checked out again.
