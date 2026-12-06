@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Busnes-app/ky-primitives/password"
 	"github.com/Busnes-app/ky-primitives/totp"
 	"github.com/Busnes-app/kyguard-server/internal/api"
 	"github.com/Busnes-app/kyguard-server/internal/auth"
@@ -22,7 +21,10 @@ import (
 // Acceptance 9: local sign-in is for break-glass accounts only, even with the right password.
 func TestOnlyBreakGlassSignsInLocally(t *testing.T) {
 	srv, st, _ := setupTestServer(t)
-	hash, _ := password.Hash(breakGlassPassword)
+	hash, err := breakGlassHash()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Users().CreateUser(context.Background(), &store.User{ID: "usr_sso", Username: "sso", PasswordHash: hash, Role: "admin", Status: "active", SSOProvider: "kysignon", SSOSubject: "s"}); err != nil {
 		t.Fatal(err)
 	}

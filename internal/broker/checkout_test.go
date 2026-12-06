@@ -130,6 +130,7 @@ func (c *checkoutRig) currentEnvelope() []byte {
 
 // §13 1A acceptance test 10: a checkout delivers a wrap that only enc_key_id opens.
 func TestCheckoutDeliversAWrapOnlyTheRequesterOpens(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	co := c.open(600)
 	w, res := c.delivery(co.RequestID)
@@ -152,6 +153,7 @@ func TestCheckoutDeliversAWrapOnlyTheRequesterOpens(t *testing.T) {
 }
 
 func TestCheckoutRetryResendsTheOutstandingChallenge(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	co := c.checkoutTx(600)
@@ -190,6 +192,7 @@ func TestCheckoutRetryResendsTheOutstandingChallenge(t *testing.T) {
 // §13 1A acceptance test 10: a possession proof over another transaction's digest opens no
 // lease and burns nothing.
 func TestProofOverAnotherTransactionOpensNothing(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	co := c.checkoutTx(600)
@@ -217,6 +220,7 @@ func TestProofOverAnotherTransactionOpensNothing(t *testing.T) {
 // §13 1A acceptance test 10: a credential that no longer verifies at delivery delivers
 // nothing and quarantines the account.
 func TestStaleCredentialAtDeliveryQuarantines(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	c.target.password = "changed-out-of-band"
 	co := c.open(600)
@@ -230,6 +234,7 @@ func TestStaleCredentialAtDeliveryQuarantines(t *testing.T) {
 // §13 1A acceptance test 10: a second checkout during the lease is refused; a scheduled
 // occurrence during the lease is deferred.
 func TestLeaseBlocksSecondCheckoutAndDefersTheSchedule(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t, scheduled(time.Now().UTC()), func(p *pqcrypto.PolicyManifest) { p.MaxCheckoutTTLSeconds = 3 * 86400 })
 	c.open(3 * 86400)
 	if err := c.m.Tx(context.Background(), c.checkoutTx(600).Tx); !errors.Is(err, broker.ErrLeaseOpen) {
@@ -248,6 +253,7 @@ func TestLeaseBlocksSecondCheckoutAndDefersTheSchedule(t *testing.T) {
 // with the same key it publishes "ok" and triggers the cleanup rotation, which closes the
 // lease.
 func TestCheckinTriggersTheCleanupRotation(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	co := c.open(3600)
@@ -302,6 +308,7 @@ func TestCheckinTriggersTheCleanupRotation(t *testing.T) {
 // §13 1A acceptance test 10: expiry after the transaction expired triggers a cleanup
 // rotation that survives a broker restart and closes the lease.
 func TestExpiryCleanupSurvivesARestart(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	c.open(60)
@@ -331,6 +338,7 @@ func TestExpiryCleanupSurvivesARestart(t *testing.T) {
 // max(last change + min age, now + 1 h), never stops after three refusals, and a
 // manual_rotation re-arms it under the same lease.
 func TestRefusedCleanupRetriesAndManualRotationRearms(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	co := c.open(60)
@@ -368,6 +376,7 @@ func TestRefusedCleanupRetriesAndManualRotationRearms(t *testing.T) {
 // §3.4: manual_rotation runs a rotation under opid(request_id, 0) and is refused during an
 // active lease; its request ID cannot be replayed.
 func TestManualRotation(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	mr := c.tx(c.alice, pqcrypto.Action{ActionType: pqcrypto.ActionManualRotation})
@@ -395,6 +404,7 @@ func TestManualRotation(t *testing.T) {
 // §3.6 step 3: the broker re-checks at proof time; a lease opened after this request's
 // challenge refuses it.
 func TestProofRechecksForAnOpenLease(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	first := c.checkoutTx(600)
@@ -411,6 +421,7 @@ func TestProofRechecksForAnOpenLease(t *testing.T) {
 // §3.3 (security review of #16): after a descriptor change, checkout is refused before any
 // login or delivery, at the transaction and again at the proof.
 func TestCheckoutAcrossADescriptorChangeIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	early := c.checkoutTx(600)
@@ -476,6 +487,7 @@ func (c *checkoutRig) p2() []byte {
 // is deferred; after expiry and a restart the cleanup rotates the original target, which
 // invalidates the checked-out credential, and only then is the new policy applied.
 func TestLeaseCleanupStaysAtItsTargetAcrossADescriptorChange(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	c.open(60)
@@ -524,6 +536,7 @@ func TestLeaseCleanupStaysAtItsTargetAcrossADescriptorChange(t *testing.T) {
 // §3.3: the Control Plane refuses a descriptor change while it holds an open lease, so it
 // never reports the new target as current; the same policy is accepted after cleanup.
 func TestControlPlaneRefusesADescriptorChangeDuringALease(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	c.open(60)
@@ -547,6 +560,7 @@ func TestControlPlaneRefusesADescriptorChangeDuringALease(t *testing.T) {
 // §3.3: a lease opened under a policy the Control Plane has since replaced is not mirrored,
 // so the broker closes it before it unwraps, logs in or delivers anything.
 func TestLeaseUnderAReplacedPolicyDeliversNothing(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	co := c.checkoutTx(600)
@@ -568,6 +582,7 @@ func TestLeaseUnderAReplacedPolicyDeliversNothing(t *testing.T) {
 // journaled and re-sent by the next tick, without a second login. The mailbox shows the
 // accepted checkout as pending even if a previous proof left a refusal there.
 func TestLostDeliveryIsResent(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	w := c.wrapCP()
@@ -611,6 +626,7 @@ func TestLostDeliveryIsResent(t *testing.T) {
 // Guide on #16 (lost mirror): a new checkout never replaces a lease whose closure the
 // Control Plane has not acknowledged; it sends the closure first.
 func TestUnmirroredClosureBlocksTheNextCheckout(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	first := c.open(60)
@@ -635,6 +651,7 @@ func TestUnmirroredClosureBlocksTheNextCheckout(t *testing.T) {
 
 // §3.3: cleanup refuses a policy that pins another descriptor than its lease's.
 func TestCleanupIsBoundToItsDescriptor(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	c.open(60)
@@ -654,6 +671,7 @@ func TestCleanupIsBoundToItsDescriptor(t *testing.T) {
 // tick, not left open until a reconnect: the lease closes, with one write (PR Reviewer
 // Guide on #16).
 func TestUnacknowledgedCleanupReceiptsResendOnTheNextTick(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	c.open(60)
@@ -693,6 +711,7 @@ func (f *failResults) TxResult(ctx context.Context, r brokerproto.TxResultReques
 // A manual_rotation result that could not be delivered is journaled and re-sent by the
 // next tick, and by recovery after a restart (Guide on #16, "Lost results").
 func TestManualRotationResultIsResent(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	cp := c.m.CP
@@ -721,6 +740,7 @@ func TestManualRotationResultIsResent(t *testing.T) {
 // A refusal at delivery whose result could not be sent is journaled with the lease's
 // closure and re-sent by the next tick (Guide on #16, "Lost outcome").
 func TestDeliveryRefusalResultIsResent(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	c.target.password = "changed-out-of-band"
@@ -741,6 +761,7 @@ func TestDeliveryRefusalResultIsResent(t *testing.T) {
 // recovery closes the lease and reports it, so the account is not blocked until expiry
 // (Guide on #16, "Interrupted delivery").
 func TestInterruptedDeliveryClosesTheLease(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	co := c.checkoutTx(600)
@@ -776,6 +797,7 @@ func TestInterruptedDeliveryClosesTheLease(t *testing.T) {
 // recovery; one the Control Plane rejects is dropped, and a later message for the request
 // supersedes it (Guide on #16, "Lost refusals").
 func TestRefusalsAreJournaledUntilAcknowledged(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	cp := c.m.CP
@@ -822,6 +844,7 @@ func TestRefusalsAreJournaledUntilAcknowledged(t *testing.T) {
 // due scheduled occurrence; the manual request still gets its result (PR Reviewer Guide
 // "Lost result" on #16).
 func TestRecoveredManualRotationKeepsItsResult(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t, scheduled(time.Now().UTC()))
 	ctx := context.Background()
 	down := errors.New("control plane unreachable")
@@ -848,6 +871,7 @@ func TestRecoveredManualRotationKeepsItsResult(t *testing.T) {
 // A duplicate of a completed manual_rotation is refused as a replay without replacing the
 // "ok" its requester already has (PR Reviewer Guide "Overwritten success" on #16).
 func TestAReplayKeepsTheEarlierOutcome(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	mr := c.tx(c.alice, pqcrypto.Action{ActionType: pqcrypto.ActionManualRotation})
@@ -867,6 +891,7 @@ func TestAReplayKeepsTheEarlierOutcome(t *testing.T) {
 // a later checkout cannot lose that outcome (PR Reviewer Guide "Missing outcome" and
 // security review of #16).
 func TestAnUndeliveredWrapThatExpiresIsReported(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"tick", "recover"} {
 		t.Run(path, func(t *testing.T) {
 			c := newCheckoutRig(t)
@@ -905,6 +930,7 @@ func TestAnUndeliveredWrapThatExpiresIsReported(t *testing.T) {
 // delivery, a check-in or proof for another request's ID, keep the results they find (PR
 // Reviewer Guide "Overwritten outcome" and security review of #16).
 func TestRejectedContinuationsKeepTheResult(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	mr := c.tx(c.alice, pqcrypto.Action{ActionType: pqcrypto.ActionManualRotation})
@@ -939,6 +965,7 @@ func TestRejectedContinuationsKeepTheResult(t *testing.T) {
 // An abandoned request's challenge is pruned once it expires (PR Reviewer Guide "Unpruned
 // challenges" on #16).
 func TestExpiredChallengesArePruned(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	co := c.checkoutTx(600)
@@ -963,6 +990,7 @@ func TestExpiredChallengesArePruned(t *testing.T) {
 // sent, then accepted on retry once the Control Plane is back: the queued refusal is
 // dropped and never overwrites the "ok" (PR Reviewer Guide "Stale refusal" on #16).
 func TestAnAcceptedProofDropsAQueuedRefusal(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	b, a := c.checkoutTx(600), c.checkoutTx(600)

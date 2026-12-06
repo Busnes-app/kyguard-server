@@ -20,6 +20,7 @@ import (
 var due = time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 
 func TestNewPasswordShape(t *testing.T) {
+	t.Parallel()
 	for range 200 {
 		p := string(broker.NewPassword())
 		if len(p) != 32 || !strings.ContainsAny(p, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") || !strings.ContainsAny(p, "abcdefghijklmnopqrstuvwxyz") ||
@@ -32,6 +33,7 @@ func TestNewPasswordShape(t *testing.T) {
 // §13 1A acceptance test 2 (fake target): a rotation reaches release_authorized, the
 // Control Plane's current envelope moves, and the old password no longer authenticates.
 func TestRotationReachesReleaseAuthorized(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	m := r.machine()
 	if err := m.Rotate(context.Background(), r.pol.AccountID, 0, due); err != nil {
@@ -67,6 +69,7 @@ func TestRotationReachesReleaseAuthorized(t *testing.T) {
 
 // §13 1A acceptance test 3: a crash at each point, then a restart.
 func TestCrashThenRestart(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		point     string
 		writes    int    // writes that reached the target in total
@@ -137,6 +140,7 @@ func TestCrashThenRestart(t *testing.T) {
 
 // A probe recorded without a result is never sent after the restart.
 func TestRecordedProbeIsNotResent(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	m := r.machine()
 	m.Hook = func(p string) error {
@@ -160,6 +164,7 @@ func TestRecordedProbeIsNotResent(t *testing.T) {
 // §13 1A acceptance test 3: an acknowledgement withheld past the timeout aborts with the
 // target unchanged; the late acknowledgement is ignored.
 func TestWithheldAckAborts(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	late := make(chan error, 1)
 	inner := r.CPW
@@ -187,6 +192,7 @@ func TestWithheldAckAborts(t *testing.T) {
 }
 
 func TestAmbiguousWriteGetsOneProbe(t *testing.T) {
+	t.Parallel()
 	for _, applied := range []bool{true, false} {
 		r := newRig(t)
 		r.target.ambiguous, r.target.applyAmbiguous = errors.New("connection reset"), applied
@@ -208,6 +214,7 @@ func TestAmbiguousWriteGetsOneProbe(t *testing.T) {
 // §4.4: a deterministic refusal ends aborted (refused) with health rotation_failed, before
 // or after the intent; the password is unchanged.
 func TestRefusalAborts(t *testing.T) {
+	t.Parallel()
 	for _, before := range []bool{true, false} {
 		r := newRig(t)
 		r.target.refuseBeforeCommit, r.target.refuseAfterCommit = before, !before
@@ -226,6 +233,7 @@ func TestRefusalAborts(t *testing.T) {
 
 // §4.6: a credential that no longer authenticates stops after one attempt and quarantines.
 func TestAuthFailureStopsAfterOneAttempt(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.target.password = "changed-out-of-band"
 	m := r.machine()
@@ -245,6 +253,7 @@ func TestAuthFailureStopsAfterOneAttempt(t *testing.T) {
 // §13 1A acceptance test 6: a reserved secret_version at or below the highest seen is
 // refused before anything is sealed.
 func TestReservedVersionMustBeAboveTheHighestSeen(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.CPW = &brokerrig.WrapCP{ControlPlane: r.CPW, OnReserve: func(_ context.Context, _, _ pqcrypto.UUID, reported pqcrypto.Counter) (pqcrypto.Counter, error) {
 		return reported, nil
@@ -267,6 +276,7 @@ func TestReservedVersionMustBeAboveTheHighestSeen(t *testing.T) {
 // version is accepted, aborted with nothing written, its lock released, and rotation
 // resumes (security review of #11).
 func TestACommittedReservationWithoutAPreparedRunIsSettled(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	real := r.CPW
 	w := &brokerrig.WrapCP{ControlPlane: real}
@@ -312,6 +322,7 @@ func TestACommittedReservationWithoutAPreparedRunIsSettled(t *testing.T) {
 
 // §4.2 blocking rule: an open rotation refuses another.
 func TestOpenRotationBlocksTheAccount(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	m := r.machine()
 	m.Hook = func(p string) error {
@@ -332,6 +343,7 @@ func TestOpenRotationBlocksTheAccount(t *testing.T) {
 // or a receipt chain older than the broker's copy is refused and alerted; a policy epoch
 // change leaves the current envelope usable.
 func TestSyncRefusesRollbackForksAndStaleChains(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	m := r.machine()
@@ -414,6 +426,7 @@ func TestSyncRefusesRollbackForksAndStaleChains(t *testing.T) {
 // §4.6 (security review of #11): the quarantine after a denied login is durable even when
 // the abort cannot be delivered; after a restart the credential is never tried again.
 func TestAuthFailureQuarantineSurvivesAFailedDelivery(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.target.password = "changed-out-of-band"
 	w := &brokerrig.WrapCP{ControlPlane: r.CPW, ReceiptsErr: errors.New("control plane unreachable")}
@@ -442,6 +455,7 @@ func TestAuthFailureQuarantineSurvivesAFailedDelivery(t *testing.T) {
 
 // The broker follows sync pages to the end (PR Reviewer Guide on #10).
 func TestSyncFollowsEveryPage(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	var ids []pqcrypto.UUID
 	for range brokerproto.SyncPage + 3 {
@@ -462,6 +476,7 @@ func TestSyncFollowsEveryPage(t *testing.T) {
 // An account sync keeps its AfterVersion and continues from the highest version received
 // until the Control Plane has no more (security review of #10).
 func TestAccountSyncContinuesFromTheLastVersion(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	m := r.machine()
 	defer m.J.Close()
@@ -500,6 +515,7 @@ func moveTarget(t *testing.T, r *rig) {
 // §3.3, §13 1A acceptance test 6 (security review of #11): after the descriptor changes,
 // the envelope sealed for the old target is never sent to the new one.
 func TestDescriptorChangeNeedsEnrollment(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	moveTarget(t, r)
 	m := r.machine()
@@ -520,6 +536,7 @@ func TestDescriptorChangeNeedsEnrollment(t *testing.T) {
 
 // Recovery probes the target the intent was for, not a descriptor that arrived since.
 func TestRecoveryProbesTheOriginalTarget(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	m := r.machine()
 	m.Hook = func(p string) error {
@@ -548,6 +565,7 @@ func TestRecoveryProbesTheOriginalTarget(t *testing.T) {
 // An aborted run whose receipts were not delivered is not replaced by the next rotation: the
 // next attempt delivers the abort first, or stays blocked (PR Reviewer Guide on #11).
 func TestUndeliveredAbortIsSentBeforeTheNextRun(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.target.refuseBeforeCommit = true
 	w := &brokerrig.WrapCP{ControlPlane: r.CPW, ReceiptsErr: errors.New("control plane unreachable")}
@@ -584,6 +602,7 @@ func TestUndeliveredAbortIsSentBeforeTheNextRun(t *testing.T) {
 
 // Health whose report failed is sent again on reconnect (PR Reviewer Guide on #11).
 func TestUndeliveredHealthIsResentOnRecover(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.target.ambiguous = errors.New("connection reset") // not applied: the probe fails
 	w := &brokerrig.WrapCP{ControlPlane: r.CPW, StatusErr: errors.New("control plane unreachable")}
@@ -613,6 +632,7 @@ func TestUndeliveredHealthIsResentOnRecover(t *testing.T) {
 // A health report that fails on an open channel fails Recover, so the start-up retry runs
 // again and delivers it without a reconnect (PR Reviewer Guide "Lost retry" on #11).
 func TestRecoverFailsWhileHealthIsUndelivered(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.target.ambiguous = errors.New("connection reset") // not applied: the probe fails
 	w := &brokerrig.WrapCP{ControlPlane: r.CPW, StatusErr: errors.New("control plane unreachable")}
@@ -638,6 +658,7 @@ func TestRecoverFailsWhileHealthIsUndelivered(t *testing.T) {
 // A crash after a quarantine is journaled and before its health reaches the Control Plane
 // leaves it to be sent by recovery, without another probe (security review of #11).
 func TestQuarantineHealthSurvivesACrashBeforeItsReport(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.target.ambiguous = errors.New("connection reset") // not applied: the probe fails
 	m := r.machine()
@@ -680,6 +701,7 @@ func TestQuarantineHealthSurvivesACrashBeforeItsReport(t *testing.T) {
 // Account pages follow accounts_next: a page whose accounts were all filtered out still
 // advances, and a page that does not advance is refused (PR Reviewer Guide on #10).
 func TestSyncFollowsTheAccountCursor(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	m := r.machine()
 	defer m.J.Close()
@@ -713,6 +735,7 @@ func TestSyncFollowsTheAccountCursor(t *testing.T) {
 // A manifest whose journal append failed is persisted by the next sync, so it survives a
 // restart (Guide on #11, "Lost manifest").
 func TestFailedManifestAppendIsPersistedOnRetry(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	r.cp.Submit(r.cp.Dep.Signed(t, r.cp.Dep.ManagedPolicy(r.pol.AccountID, r.pol.PoolID, 2, r.pol.TargetDescriptorDigest)))

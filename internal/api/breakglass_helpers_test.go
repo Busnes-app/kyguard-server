@@ -21,6 +21,10 @@ import (
 
 const breakGlassPassword = "BreakGlassPassword-0123"
 
+var breakGlassHash = sync.OnceValues(func() (string, error) {
+	return password.Hash(breakGlassPassword)
+})
+
 // breakGlass is a test break-glass admin with a known password and TOTP secret.
 type breakGlass struct {
 	ID, Username, Password, Secret string
@@ -30,7 +34,7 @@ type breakGlass struct {
 // newBreakGlass creates a break-glass admin the way `kyguard-server break-glass create` does.
 func newBreakGlass(t *testing.T, srv *api.Server, st store.Store, username string) *breakGlass {
 	t.Helper()
-	hash, err := password.Hash(breakGlassPassword)
+	hash, err := breakGlassHash()
 	if err != nil {
 		t.Fatal(err)
 	}

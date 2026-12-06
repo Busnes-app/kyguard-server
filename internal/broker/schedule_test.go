@@ -14,6 +14,7 @@ import (
 const day = 24 * time.Hour
 
 func TestOutstanding(t *testing.T) {
+	t.Parallel()
 	anchor := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	s := &pqcrypto.Schedule{AnchorUTC: pqcrypto.NewTime(anchor), IntervalSeconds: 86400}
 	for _, c := range []struct {
@@ -49,6 +50,7 @@ func clock(m *broker.Machine, t time.Time) { m.Now = func() time.Time { return t
 // past anchor runs nothing due before the floor; repeated ticks and nudges never consume an
 // occurrence twice.
 func TestSchedulerRunsDueOccurrencesOnce(t *testing.T) {
+	t.Parallel()
 	start := time.Now().UTC()
 	r := newRig(t, scheduled(start))
 	m := r.machine()
@@ -89,6 +91,7 @@ func TestSchedulerRunsDueOccurrencesOnce(t *testing.T) {
 // outstanding; the next attempt has a new operation and version and waits for
 // next_attempt_at; three refusals stop the account until a new policy epoch.
 func TestRefusedAttemptsRetryThenStop(t *testing.T) {
+	t.Parallel()
 	start := time.Now().UTC()
 	r := newRig(t, scheduled(start))
 	r.target.refuseAfterCommit = true
@@ -146,6 +149,7 @@ func TestRefusedAttemptsRetryThenStop(t *testing.T) {
 // A refusal waits for the known minimum-age deadline. A minimum age equal to the interval
 // still runs, and the target changed the password just now.
 func TestRefusalWaitsForTheMinimumAge(t *testing.T) {
+	t.Parallel()
 	start := time.Now().UTC()
 	r := newRig(t, scheduled(start))
 	r.target.refuseAfterCommit = true
@@ -162,6 +166,7 @@ func TestRefusalWaitsForTheMinimumAge(t *testing.T) {
 
 // §4.4, §13 1A acceptance test 9: a minimum age above the interval runs nothing.
 func TestMinimumAgeAboveTheIntervalRunsNothing(t *testing.T) {
+	t.Parallel()
 	start := time.Now().UTC()
 	r := newRig(t, scheduled(start))
 	m := r.machine()
@@ -184,6 +189,7 @@ func TestMinimumAgeAboveTheIntervalRunsNothing(t *testing.T) {
 // the interval stops the occurrence before the change is sent, even though the target would
 // accept it: the last change is old enough (PR Reviewer Guide on #12).
 func TestTheTargetsMinimumAgeIsReadAtLogin(t *testing.T) {
+	t.Parallel()
 	start := time.Now().UTC()
 	r := newRig(t, scheduled(start))
 	r.target.lastChange, r.target.minAge = start.Add(-30*day), 2*day
@@ -211,6 +217,7 @@ func TestTheTargetsMinimumAgeIsReadAtLogin(t *testing.T) {
 // A reserve reply lost on a channel that stays open is settled by the next tick, which then
 // runs the occurrence (security review of #11).
 func TestTickSettlesALostReservation(t *testing.T) {
+	t.Parallel()
 	start := time.Now().UTC()
 	r := newRig(t, scheduled(start))
 	real := r.CPW
@@ -241,6 +248,7 @@ func TestTickSettlesALostReservation(t *testing.T) {
 // accounts and before it starts the rotation, is the one checked: nothing reaches the
 // target (security review of #12).
 func TestTickRechecksAPolicyAcceptedMeanwhile(t *testing.T) {
+	t.Parallel()
 	start := time.Now().UTC()
 	r := newRig(t, scheduled(start))
 	m := r.machine()
@@ -272,6 +280,7 @@ func TestTickRechecksAPolicyAcceptedMeanwhile(t *testing.T) {
 // the next tick, not left open until a reconnect, with one write (PR Reviewer Guide
 // "Stalled rotations" on #12).
 func TestTickFinishesAStoppedRun(t *testing.T) {
+	t.Parallel()
 	start := time.Now().UTC()
 	r := newRig(t, scheduled(start))
 	w := &brokerrig.WrapCP{ControlPlane: r.CPW, ReceiptsErr: errors.New("control plane unreachable")}

@@ -31,6 +31,7 @@ func (r *rig) reconnect(m *broker.Machine) {
 // epoch 2. The broker uploads the newer policy and v2's chain; the Control Plane releases the
 // restored lock, makes v2 current and lifts the hold; the next rotation takes v3.
 func TestRestoreThenRotate(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	m := r.machine()
@@ -101,6 +102,7 @@ func TestRestoreThenRotate(t *testing.T) {
 // Plane takes v2, and the broker's retry then finds it stored (security review of #38,
 // "unacknowledged run receipts").
 func TestRestoreTakesAnUnacknowledgedRotation(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	m := r.machine()
@@ -138,6 +140,7 @@ func TestRestoreTakesAnUnacknowledgedRotation(t *testing.T) {
 // Control Plane lacks: here the restored copy had reserved v2 and its lock but never stored
 // v2 (PR Reviewer Guide "Missed Reconciliation" on #38).
 func TestAnUnheldRestoreStillReconciles(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	m := r.machine()
@@ -167,6 +170,7 @@ func TestAnUnheldRestoreStillReconciles(t *testing.T) {
 }
 
 func TestRestoreTwoPoolsAcrossCustodianReplacement(t *testing.T) {
+	t.Parallel()
 	for _, order := range []struct {
 		name  string
 		first int
@@ -276,6 +280,7 @@ func TestRestoreTwoPoolsAcrossCustodianReplacement(t *testing.T) {
 // after it. Reconciliation's superseding abort releases that restored lock, so the hold lifts
 // onto an account that can rotate again (security review of #38, "superseded rotation locks").
 func TestRestoreReleasesASupersededRotationLock(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, true)
 	ctx := context.Background()
 	m := r.machine()
@@ -311,6 +316,7 @@ func TestRestoreReleasesASupersededRotationLock(t *testing.T) {
 // intent from the broker's receipts and closes the lease the broker no longer lists as
 // closed_by_reconcile, audited, so the next checkout's lease is mirrored.
 func TestRestoreClosesALeaseWhoseCleanupReleased(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	co := c.open(3600)
@@ -381,6 +387,7 @@ func TestRestoreClosesALeaseWhoseCleanupReleased(t *testing.T) {
 // A lease the broker still holds open survives reconciliation, and its cleanup later closes
 // it as usual.
 func TestRestoreKeepsALeaseTheBrokerHoldsOpen(t *testing.T) {
+	t.Parallel()
 	c := newCheckoutRig(t)
 	ctx := context.Background()
 	co := c.open(3600)

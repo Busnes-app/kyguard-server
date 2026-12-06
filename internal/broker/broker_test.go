@@ -44,6 +44,7 @@ func member(t *testing.T, a *broker.App, status string) pqcrypto.BrokerMember {
 }
 
 func TestPairPrintsTheIdentityForTheCustodianCheck(t *testing.T) {
+	t.Parallel()
 	cp := brokertest.NewCP(t)
 	a, out := newApp(t)
 	if err := a.Pair(context.Background(), cp.Token(cp.Srv, time.Minute), string(cp.Dep.Fingerprint), ""); err != nil {
@@ -69,6 +70,7 @@ func TestPairPrintsTheIdentityForTheCustodianCheck(t *testing.T) {
 }
 
 func TestPairWithTheBundleFile(t *testing.T) {
+	t.Parallel()
 	cp := brokertest.NewCP(t)
 	a, _ := newApp(t)
 	wrong := filepath.Join(t.TempDir(), "wrong.json")
@@ -95,6 +97,7 @@ func TestPairWithTheBundleFile(t *testing.T) {
 }
 
 func TestRunHoldsTheChannel(t *testing.T) {
+	t.Parallel()
 	cp := brokertest.NewCP(t)
 	a, _ := newApp(t)
 	if err := a.Pair(context.Background(), cp.Token(cp.Srv, time.Minute), string(cp.Dep.Fingerprint), ""); err != nil {
@@ -123,6 +126,7 @@ func TestRunHoldsTheChannel(t *testing.T) {
 }
 
 func TestLoadKeysRefusesAKeyFileOthersCanRead(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if _, err := broker.CreateKeys(dir); err != nil {
 		t.Fatal(err)
@@ -137,6 +141,7 @@ func TestLoadKeysRefusesAKeyFileOthersCanRead(t *testing.T) {
 }
 
 func TestRunRefusesAnUnpairedHost(t *testing.T) {
+	t.Parallel()
 	a, _ := newApp(t)
 	os.MkdirAll(a.Dir, 0o700)
 	if err := a.Run(context.Background()); err != broker.ErrNotPaired {
@@ -148,6 +153,7 @@ func TestRunRefusesAnUnpairedHost(t *testing.T) {
 // still inside a rotation: the daemon reconnects only once that rotation has ended
 // (security review of #12).
 func TestReconnectWaitsForTheRotationInFlight(t *testing.T) {
+	t.Parallel()
 	cp := brokertest.NewCP(t)
 	a, _ := newApp(t)
 	if err := a.Pair(context.Background(), cp.Token(cp.Srv, time.Minute), string(cp.Dep.Fingerprint), ""); err != nil {
@@ -211,6 +217,7 @@ func TestReconnectWaitsForTheRotationInFlight(t *testing.T) {
 // The identity outlives the journal transaction that read it: a reconnect after the journal
 // grew (and bbolt remapped it) dials with the same certificates.
 func TestIdentityOutlivesTheJournalMapping(t *testing.T) {
+	t.Parallel()
 	cp := brokertest.NewCP(t)
 	a, _ := newApp(t)
 	if err := a.Pair(context.Background(), cp.Token(cp.Srv, time.Minute), string(cp.Dep.Fingerprint), ""); err != nil {
@@ -234,6 +241,7 @@ func TestIdentityOutlivesTheJournalMapping(t *testing.T) {
 // A failed start-up sync or recovery is retried until it succeeds, and the retries stop
 // with the connection (Guide on #11, "Recovery retry").
 func TestStartUpIsRetriedUntilItSucceeds(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	broker.Retry(context.Background(), time.Millisecond, func(context.Context) error {
 		if calls++; calls < 3 {

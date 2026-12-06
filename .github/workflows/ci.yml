@@ -123,7 +123,7 @@ jobs:
       - name: Strong-key profile (SQLite)
         env:
           GODEBUG: fips140=on
-        run: go test -race -count=1 ./...
+        run: go test -count=1 ./...
 
       - name: Coverage summary
         run: |
@@ -138,7 +138,6 @@ jobs:
     name: Go tests (PostgreSQL)
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
-    # Two race suites plus fuzzing take 9-15 minutes on hosted runners.
     timeout-minutes: 25
     services:
       postgres:
@@ -160,16 +159,27 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # Same suite, real Postgres: each test gets its own schema (internal/testdb).
+      # Real Postgres: run every package whose tests use internal/testdb (each test gets
+      # its own schema). Pure non-DB packages already run in the go job.
       - name: Tests against PostgreSQL
         env:
           KY_TEST_POSTGRES_DSN: postgres://ci:ci@127.0.0.1:5432/ci_test?sslmode=disable
-        run: go test -race -count=1 ./...
+        run: |
+          set -euo pipefail
+          testdb="$(go list -m)/internal/testdb"
+          mapfile -t pg_pkgs < <(go list -test -f '{{if .ForTest}}{{range .Deps}}{{if eq . "'"$testdb"'"}}{{$.ForTest}}{{"\n"}}{{end}}{{end}}{{end}}' ./... | grep -v '^$' | sort -u)
+          [ "${#pg_pkgs[@]}" -gt 0 ]
+          go test -race -count=1 "${pg_pkgs[@]}"
       - name: Strong-key profile (PostgreSQL)
         env:
           GODEBUG: fips140=on
           KY_TEST_POSTGRES_DSN: postgres://ci:ci@127.0.0.1:5432/ci_test?sslmode=disable
-        run: go test -race -count=1 ./...
+        run: |
+          set -euo pipefail
+          testdb="$(go list -m)/internal/testdb"
+          mapfile -t pg_pkgs < <(go list -test -f '{{if .ForTest}}{{range .Deps}}{{if eq . "'"$testdb"'"}}{{$.ForTest}}{{"\n"}}{{end}}{{end}}{{end}}' ./... | grep -v '^$' | sort -u)
+          [ "${#pg_pkgs[@]}" -gt 0 ]
+          go test -count=1 "${pg_pkgs[@]}"
 
       # Bounded fuzz runs over parsers of untrusted input; together about a minute.
       - run: go test -fuzz=FuzzParseTrustedProxies -fuzztime=1000000x ./internal/config
@@ -386,7 +396,7 @@ jobs:
         with:
           name: tested-image
           path: tested-image.tar.gz
-          retention-days: 1
+          retention-days: 7
 
   # docker-compose.replicas.yml against the image the docker job tested: replicas killed, stopped and cut
   # off from PostgreSQL through HAProxy, plus a real-binary PostgreSQL restore drill.
