@@ -43,6 +43,7 @@ func postgresConfig(t *testing.T, dsn string) config.DatabaseConfig {
 	if err != nil {
 		t.Fatalf("testdb: open postgres: %v", err)
 	}
+	admin.SetMaxIdleConns(0)
 
 	schema := "t_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	if _, err := admin.ExecContext(context.Background(), "CREATE SCHEMA "+schema); err != nil {

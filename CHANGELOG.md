@@ -13,6 +13,17 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- Retain the CI `tested-image` artifact for 7 days instead of 1 day so `publish` and `replicas` reruns more than 24 hours after `docker` can still download the tested image.
+- Cut CI runtime without reducing coverage: drop redundant `-race` instrumentation from the `GODEBUG=fips140=on` strong-key passes (keeping `-race` on the default SQLite and PostgreSQL passes), scope the PostgreSQL job to packages whose tests depend on `internal/testdb`, parallelize isolated `internal/broker` tests, drop idle admin connections in `internal/testdb`, and reuse the constant test break-glass Argon2id hash in `internal/api` test setup.
+
+### Upgrade impact
+
+- No server, broker, database, key or configuration change. If upgrading from before `847ed29`, follow the distroless image and `healthcheck` migration notes in the archived summary below.
+
+## 847ed291e9914386ddd13c5378c91c287662fd57
+
+### Changes
+
 - The image is distroless (`gcr.io/distroless/static-debian12`, pinned by digest) instead of
   Alpine: CA certificates and time zones, no shell, `apk`, `wget` or `sha256sum`. Builders
   cross-compile, so an arm64 image needs no emulation.

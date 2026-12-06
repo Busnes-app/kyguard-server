@@ -101,6 +101,7 @@ func (r *enrollRig) current(m *broker.Machine) *pqcrypto.Chain {
 
 // §13 1A acceptance test 1: the correct credential yields vault_commit (a Yellow account).
 func TestFirstEnrollment(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, false)
 	m := r.machine()
 	defer m.J.Close()
@@ -129,6 +130,7 @@ func TestFirstEnrollment(t *testing.T) {
 // §13 1A acceptance test 1: a wrong credential yields abort (enrollment_failed) with exactly
 // one failed bind; a healthy account's current envelope is unchanged.
 func TestEnrollmentWithAWrongCredential(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, true)
 	m := r.machine()
 	defer m.J.Close()
@@ -151,6 +153,7 @@ func TestEnrollmentWithAWrongCredential(t *testing.T) {
 // §13 1A acceptance test 1: enroll from a principal outside enroller_principal_ids, or a
 // replayed request_id, is refused before any bind.
 func TestEnrollmentRefusedBeforeAnyBind(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, false)
 	bob := pqtest.NewPrincipal(t)
 	r.cp.Submit(r.cp.Dep.Enrollment(t, bob, 1))
@@ -203,6 +206,7 @@ func quarantineV2(t *testing.T, r *enrollRig, m *broker.Machine) {
 // reset at the target; re-enrollment yields v3, current, with abort
 // (superseded_by_reenrollment) on v2 and v1's receipts kept; the next rotation succeeds.
 func TestReEnrollmentAfterQuarantine(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, true)
 	m := r.machine()
 	defer m.J.Close()
@@ -242,6 +246,7 @@ func TestReEnrollmentAfterQuarantine(t *testing.T) {
 // §13 1A acceptance test 4: losing the Control Plane's acknowledgement makes the broker
 // re-send its receipts without a second bind.
 func TestEnrollmentResendsWithoutASecondBind(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, true)
 	m := r.machine()
 	quarantineV2(t, r, m)
@@ -286,6 +291,7 @@ func (f *failReceipts) Receipts(ctx context.Context, op, account pqcrypto.UUID, 
 // A receipt delivery that fails while the channel stays open is retried by the next
 // scheduler tick, with no reconnect and no second bind (PR #15 review).
 func TestEnrollmentReceiptsRetryOnTheNextTick(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, true)
 	m := r.machine()
 	defer m.J.Close()
@@ -313,6 +319,7 @@ func TestEnrollmentReceiptsRetryOnTheNextTick(t *testing.T) {
 // reservation; the broker never binds and the stuck rotation's lock is restored. A failed
 // enrollment restores it too.
 func TestExpiredOrFailedEnrollmentRestoresTheStuckLock(t *testing.T) {
+	t.Parallel()
 	for _, expired := range []bool{true, false} {
 		r := newEnrollRig(t, true)
 		m := r.machine()
@@ -341,6 +348,7 @@ func TestExpiredOrFailedEnrollmentRestoresTheStuckLock(t *testing.T) {
 // §13 1A acceptance test 4: a crash after verification started and before its result
 // fails the enrollment with no second bind.
 func TestCrashAfterVerificationStartedFails(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, false)
 	m := r.machine()
 	m.Hook = func(p string) error {
@@ -367,6 +375,7 @@ func TestCrashAfterVerificationStartedFails(t *testing.T) {
 // §3.4 step 5: enrollment needs a quarantined account or no open rotation, and an open
 // enrollment blocks rotation.
 func TestEnrollmentAndRotationExcludeEachOther(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, true)
 	m := r.machine()
 	m.Hook = func(p string) error {
@@ -413,6 +422,7 @@ func (r *enrollRig) submitOver(who *pqtest.Principal, password string) (*vaultcl
 // A candidate sealed to anyone but the active broker is refused before any bind, even
 // under a valid enroll transaction over its digest (§3.5).
 func TestCandidateWithAForeignRecipientIsRefused(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, false)
 	m := r.machine()
 	defer m.J.Close()
@@ -449,6 +459,7 @@ func TestCandidateWithAForeignRecipientIsRefused(t *testing.T) {
 // Security review of #15: a broker-signed envelope of another account, even at the
 // reserved version and under a valid enroll over its digest, is refused before any login.
 func TestAnotherAccountsEnvelopeIsNotACandidate(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, false)
 	m := r.machine()
 	defer m.J.Close()
@@ -488,6 +499,7 @@ func TestAnotherAccountsEnvelopeIsNotACandidate(t *testing.T) {
 // that pins another target, fails without sending the credential anywhere (security review
 // of #15).
 func TestRecoveredEnrollmentFailsWhenTheTargetChanged(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, false)
 	m := r.machine()
 	m.Hook = func(p string) error {
@@ -522,6 +534,7 @@ func TestRecoveredEnrollmentFailsWhenTheTargetChanged(t *testing.T) {
 // (e.g. the broker's disk was full), resumes on the next tick, as after a restart: one bind,
 // the lock released (PR Reviewer Guide on #15).
 func TestStalledEnrollmentResumesOnTheNextTick(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, false)
 	m := r.machine()
 	defer m.J.Close()
@@ -607,6 +620,7 @@ func TestReEnrollmentReceiptsAreBatched(t *testing.T) {
 // not add it a second time, or the two aborts at the same seq are refused and the
 // enrollment never completes (security review of #15).
 func TestReEnrollmentAfterSyncCopiedTheStuckEnvelope(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, true)
 	m := r.machine()
 	defer m.J.Close()
@@ -647,6 +661,7 @@ func (l lostAck) Receipts(ctx context.Context, op, account pqcrypto.UUID, rs []p
 // re-sends them without duplicating anything in the local copy (Guide on #15, "Recovery
 // duplication").
 func TestRecoveryAfterSyncDoesNotDuplicateChains(t *testing.T) {
+	t.Parallel()
 	r := newEnrollRig(t, true)
 	m := r.machine()
 	quarantineV2(t, r, m)

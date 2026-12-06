@@ -12,6 +12,7 @@ import (
 )
 
 func TestClientCertMatchesMLDSA65AndLegacyEd25519Certs(t *testing.T) {
+	t.Parallel()
 	k, err := CreateKeys(t.TempDir())
 	if err != nil {
 		t.Fatalf("CreateKeys: %v", err)
