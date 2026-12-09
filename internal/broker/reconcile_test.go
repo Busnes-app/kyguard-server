@@ -37,14 +37,18 @@ func TestRestoreThenRotate(t *testing.T) {
 	m := r.machine()
 	defer m.J.Close()
 	var snapshot string
-	m.CP = &brokerrig.WrapCP{ControlPlane: r.CPW, OnIntent: func(ctx context.Context, raw []byte) error {
-		snapshot = r.cp.Snapshot() // the capsule: v2 reserved and stored, no intent yet
-		return r.CPW.Intent(ctx, raw)
-	}}
+	// The capsule: v2 reserved and stored, no intent yet. Taken in the hook, not in Intent,
+	// so a slow copy cannot use up the acknowledgement timeout.
+	m.Hook = func(p string) error {
+		if p == "intent" {
+			snapshot = r.cp.Snapshot()
+		}
+		return nil
+	}
 	if err := m.Rotate(ctx, r.pol.AccountID, 0, due); err != nil {
 		t.Fatal(err)
 	}
-	m.CP = r.CPW
+	m.Hook = nil
 	v2 := r.account(m).Run
 	if v2.SecretVersion != 2 || v2.State != broker.StateReleaseAuthorized {
 		t.Fatalf("rotation: %+v", v2)
