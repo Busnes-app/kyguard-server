@@ -13,6 +13,16 @@ History before the KyGuard import is `ky-server-base` at `fed0fb3` and its own `
 
 ### Changes
 
+- Fix a flaky `TestRestoreThenRotate` on loaded CI runners: the test took its Control Plane snapshot inside the 2 s intent-acknowledgement window, so a slow PostgreSQL-to-SQLite copy aborted the rotation or closed the channel. It now snapshots at the broker's `intent` hook, before the timed call.
+
+### Upgrade impact
+
+- No server, broker, database, key or configuration change. If upgrading from before `847ed29`, follow the distroless image and `healthcheck` migration notes in the archived summary below.
+
+## 2630e729fa0fb7a9680d7234818adeebcf46916e
+
+### Changes
+
 - Retain the CI `tested-image` artifact for 7 days instead of 1 day so `publish` and `replicas` reruns more than 24 hours after `docker` can still download the tested image.
 - Cut CI runtime without reducing coverage: drop redundant `-race` instrumentation from the `GODEBUG=fips140=on` strong-key passes (keeping `-race` on the default SQLite and PostgreSQL passes), scope the PostgreSQL job to packages whose tests depend on `internal/testdb`, parallelize isolated `internal/broker` tests, drop idle admin connections in `internal/testdb`, and reuse the constant test break-glass Argon2id hash in `internal/api` test setup.
 
